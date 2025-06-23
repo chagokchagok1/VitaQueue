@@ -4,12 +4,16 @@ import com.example.orderservice.client.ProductServiceClient;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.*;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 @Service
+@Slf4j
 public class OrderCancelService {
 
     private final OrderRepository orderRepository;
@@ -50,7 +54,7 @@ public class OrderCancelService {
             orderProduct.updateStatus(OrderStatus.CANCELLED);
 
             // 상품의 재고를 복구
-            productService.increaseStock(orderProduct.getProductId(), orderProduct.getQuantity());
+            increaseStockWithCB(orderProduct);
         }
     }
 
@@ -67,5 +71,18 @@ public class OrderCancelService {
 
     private static boolean checkOrderStatus(OrderEntity order) {
         return order.getStatus() != OrderStatus.PAYMENT_SUCCESS;
+    }
+
+    @Retry(name = "productServiceCB", fallbackMethod = "stockFallback")
+    @CircuitBreaker(name = "productServiceCB", fallbackMethod = "stockFallback")
+    private void increaseStockWithCB(OrderProductEntity orderProduct) {
+        productService.increaseStock(orderProduct.getProductId(), orderProduct.getQuantity());
+    }
+
+    public void stockFallback(Long productId, Integer qty, Throwable t) {
+        log.error("ProductService 장애로 재고 복구 실패: productId={}, qty={}", productId, qty, t);
+        // outbox 테이블에 비동기 통신 추가
+
+        throw new VitaQueueException(ErrorCode.INTERNAL_SERVER_ERROR, "재고 서비스가 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요.");
     }
 }

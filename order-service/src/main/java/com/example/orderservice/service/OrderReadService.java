@@ -9,12 +9,16 @@ import com.example.orderservice.jpa.OrderEntity;
 import com.example.orderservice.jpa.OrderProductEntity;
 import com.example.orderservice.jpa.OrderProductRepository;
 import com.example.orderservice.jpa.OrderRepository;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
 
 @Service
+@Slf4j
 public class OrderReadService {
 
     private final OrderRepository orderRepository;
@@ -44,11 +48,13 @@ public class OrderReadService {
         // 주문 상품 목록을 Response값으로 변환
         List<OrderProductResponse> orderProductResponseList = new ArrayList<>();
         for (OrderProductEntity orderProductEntity : orderProductEntities) {
-            ProductResponse productResponse = productService.getProduct(orderProductEntity.getProductId()).getResult();
-            orderProductResponseList.add(OrderProductResponse.fromEntity(orderProductEntity, productResponse.getName()));
+            ProductResponse productResponse = getProductResponse(orderProductEntity);
+            String safeName = (productResponse.getName() != null ? productResponse.getName() : "알 수 없는 상품");
+            orderProductResponseList.add(OrderProductResponse.fromEntity(orderProductEntity, safeName));
         }
         return orderProductResponseList;
     }
+
 
     // 특정 사용자의 모든 주문 목록 조회
     public List<OrderProductResponse> getOrdersByUserId(Long userId) {
@@ -64,14 +70,26 @@ public class OrderReadService {
             List<OrderProductEntity> products = orderProductRepository.findByOrderId(orderEntity.getId());
 
             for (OrderProductEntity product : products) {
-                ProductResponse productResponse = productService.getProduct(product.getProductId()).getResult();
+                ProductResponse productResponse = getProductResponse(product);
+                String safeName = (productResponse.getName() != null ? productResponse.getName() : "알 수 없는 상품");
                 OrderProductResponse response = OrderProductResponse.fromEntity(
                         product,
-                        productResponse.getName()
+                        safeName
                 );
                 orderProductResponseList.add(response); // 변환된 객체를 리스트에 추가
             }
         }
         return orderProductResponseList;
+    }
+
+    @Retry(name = "productService", fallbackMethod = "fallbackGetProduct")
+    @CircuitBreaker(name = "productService", fallbackMethod = "fallbackGetProduct")
+    private ProductResponse getProductResponse(OrderProductEntity orderProductEntity) {
+        return productService.getProduct(orderProductEntity.getProductId()).getResult();
+    }
+
+    private ProductResponse fallbackGetProduct(OrderProductEntity orderProductEntity, Throwable ex) {
+        log.error("ProductService 장애로 주문 상품 조회 실패: orderProductId={}", orderProductEntity.getProductId());
+        return new ProductResponse();
     }
 }

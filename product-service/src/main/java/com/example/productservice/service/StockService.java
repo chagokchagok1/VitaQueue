@@ -6,6 +6,9 @@ import com.example.productservice.exception.VitaQueueException;
 import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockEntity;
 import com.example.productservice.jpa.ProductStockRepository;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
+import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -15,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 
 @Service
+@Slf4j
 public class StockService {
 
     ProductRepository productRepository;
@@ -37,15 +41,46 @@ public class StockService {
 
     // 상품 재고 확인
     public Integer getProductStockByProductId(Long productId) {
-        Integer stock = redisService.getValue("product-Stock:" + productId);
+        Integer stock = getStockFromRedis(productId);
         if (stock != null) {
             return stock;
         } else {
             ProductStockEntity stockEntity = productStockRepository.findByProductId(productId)
                     .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
-            redisService.setValues("product-Stock:" + productId, String.valueOf(stockEntity.getStock()));
+//            redisService.setValues("product-Stock:" + productId, String.valueOf(stockEntity.getStock()));
+            setStockToRedis(productId, stockEntity.getStock());
             return stockEntity.getStock();
         }
+    }
+
+    @Retry(name = "redisGetRetry", fallbackMethod = "fallbackGetStockFromRedis")
+    @CircuitBreaker(name = "redisGetCircuit", fallbackMethod = "fallbackGetStockFromRedis")
+    private Integer getStockFromRedis(Long productId) {
+        return redisService.getValue("product-Stock:" + productId);
+    }
+
+    private Integer fallbackGetStockFromRedis(Long productId, Throwable ex) {
+        log.warn("Redis 장애로 재시도/CB 소진 (productId={}), 이유={}", productId, ex.toString());
+        return null;
+    }
+
+    @Retry(name = "redisSetRetry", fallbackMethod = "fallbackSetStockToRedis")
+    @CircuitBreaker(name = "redisSetCircuit", fallbackMethod = "fallbackSetStockToRedis")
+    private void setStockToRedis(Long productId, Integer stock) {
+        redisService.setValues("product-Stock:" + productId, String.valueOf(stock));
+    }
+
+    private void fallbackSetStockToRedis(Long productId, Integer stock, Throwable ex) {
+        log.warn("Redis SET 실패(productId={}, stock={}), 이유={}", productId, stock, ex.toString());
+        // 2) 캐시 쓰기 포기 → 다음 조회 시 DB 폴백으로 자연스럽게 이어지도록 no-op
+    }
+
+    public Integer fallbackGetStock(Long productId, Throwable ex) {
+        log.warn("[fallbackGetStock] id={} cause={}", productId, ex.toString());
+        // Redis 대신 DB만 사용하는 페일오버
+        return productStockRepository.findByProductId(productId)
+                .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND))
+                .getStock();
     }
 
     // 재고 저장
@@ -102,6 +137,7 @@ public class StockService {
 
 
     // Redis 데이터를 주기적으로 DB에 반영
+    // 비동기 통신 오류시 fallback용도로만 활용할 것
     @Scheduled(cron = "0 */1 * * * ?")
     @Transactional
     public void syncRedisToDatabase() {
