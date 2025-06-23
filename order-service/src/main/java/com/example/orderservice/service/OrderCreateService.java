@@ -6,6 +6,9 @@ import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.*;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
+import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,7 +17,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 @Service
-
+@Slf4j
 public class OrderCreateService {
 
     private final OrderRepository orderRepository;
@@ -78,16 +81,18 @@ public class OrderCreateService {
 
     private OrderProductEntity createOrderProduct(Long userId, OrderEntity savedOrder, OrderRequest orderRequest) {
 
+        // (1) 재고 조회
         ProductResponse product = productService.getProduct(orderRequest.getProductId()).getResult();
         Integer stock = product.getStock();
-
         if (orderRequest.getQuantity() > stock) {
             throw new VitaQueueException(ErrorCode.STOCK_NOT_ENOUGH, "재고가 부족합니다.");
         }
-        productService.decreaseStock(orderRequest.getProductId(), orderRequest.getQuantity()).getResult();
 
+        // (2) 재고 감소 → Circuit Breaker 적용 메서드 호출
+        decreaseStockWithCB(orderRequest.getProductId(), orderRequest.getQuantity());
         BigDecimal price = product.getPrice();
 
+        // (3) OrderProductEntity 생성
         return OrderProductEntity.builder()
                 .order(savedOrder)
                 .userId(userId)
@@ -104,6 +109,19 @@ public class OrderCreateService {
                 .map(OrderProductEntity::getPrice)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         order.updateTotalPrice(totalPrice);
+    }
+
+    @Retry(name = "productServiceCB", fallbackMethod = "stockFallback")
+    @CircuitBreaker(name = "productServiceCB", fallbackMethod = "stockFallback")
+    public void decreaseStockWithCB(Long productId, Integer qty) {
+        productService.decreaseStock(productId, qty).getResult();
+    }
+
+    public void stockFallback(Long productId, Integer qty, Throwable t) {
+        log.error("ProductService 장애로 재고 감소 실패: productId={}, qty={}", productId, qty, t);
+        // outbox 테이블에 비동기 통신 추가
+
+        throw new VitaQueueException(ErrorCode.INTERNAL_SERVER_ERROR, "재고 서비스가 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요.");
     }
 
 }

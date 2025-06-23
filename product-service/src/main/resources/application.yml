@@ -31,7 +31,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: always
@@ -39,3 +39,43 @@ management:
     metrics:
       export:
         step: 5s
+  metrics:
+    enable:
+      all: true
+
+resilience4j:
+  circuitbreaker:
+    circuitBreakerAspectOrder: 1
+    configs:
+      default:
+        failure-rate-threshold: 40
+        slow-call-rate-threshold: 40
+        slow-call-duration-threshold: 30000
+        minimum-number-of-calls: 8
+        sliding-window-size: 30
+        wait-duration-in-open-state: 30000
+        permitted-number-of-calls-in-half-open-state: 3
+    instances:
+      redisGetCircuit:
+        base-config: default
+      redisSetCircuit:
+        base-config: default
+
+  retry:
+    retry-aspect-order: 2
+    configs:
+      default:
+        max-attempts: 3
+        wait-duration: 300ms
+        retry-exceptions:
+          - java.io.IOException
+          - org.springframework.data.redis.RedisConnectionFailureException
+    instances:
+      redisGetRetry:
+        base-config: default
+      redisSetRetry:
+        base-config: default
+
+logging:
+  level:
+    io.github.resilience4j: DEBUG
