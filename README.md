@@ -2,7 +2,7 @@
 **📅MVP 개발기간**: 2024.12.18 - 2025.02.20
 
 - VitaQueue는 한정된 재고를 가진 상품을 보다 공정한 방식으로 제공하기 위한 이커머스 플랫폼입니다.  
-  본 프로젝트는 고성능 트래픽 처리 및 동시성 문제 해결에 초점을 맞춰 설계되었으며 대량의 사용자 요청이 발생하는 환경에서도 원활한 서비스 제공이 가능하도록 아키텍처를 구성합니다.  
+본 프로젝트는 고성능 트래픽 처리 및 동시성 문제 해결에 초점을 맞춰 설계되었으며 대량의 사용자 요청이 발생하는 환경에서도 원활한 서비스 제공이 가능하도록 아키텍처를 구성합니다.  
 - 목표는 트랜잭션 일관성과 응답 속도를 보장하는 동시에, 사용자의 구매 경험을 최적화하는 것이며, 이를 위해 분산 시스템 설계, 캐싱 전략, 성능테스트를 활용하여 성능을 극대화 했습니다.
 
 ## 프로젝트 실행 방법
@@ -15,29 +15,29 @@ cd VitaQueue
 <details>
 <summary>env 파일 예시</summary>
 <div markdown="1">
-  
+
 - 공통 설정
-  - JWT_SECRET_KEY=your_secret_key
+- JWT_SECRET_KEY=your_secret_key
 
 - User DB
-  - USER_MYSQL_DATABASE=user_db
-  - USER_MYSQL_USERNAME=user
-  - USER_MYSQL_PASSWORD=user_password
+- USER_MYSQL_DATABASE=user_db
+- USER_MYSQL_USERNAME=user
+- USER_MYSQL_PASSWORD=user_password
 
 - Product DB
-  - PRODUCT_MYSQL_DATABASE=product_db
-  - PRODUCT_MYSQL_USERNAME=product
-  - PRODUCT_MYSQL_PASSWORD=product_password
+- PRODUCT_MYSQL_DATABASE=product_db
+- PRODUCT_MYSQL_USERNAME=product
+- PRODUCT_MYSQL_PASSWORD=product_password
 
 - Order DB
-  - ORDER_MYSQL_DATABASE=order_db
-  - ORDER_MYSQL_USERNAME=order
-  - ORDER_MYSQL_PASSWORD=order_password
+- ORDER_MYSQL_DATABASE=order_db
+- ORDER_MYSQL_USERNAME=order
+- ORDER_MYSQL_PASSWORD=order_password
 
 - Wishlist DB
-  - WISHLIST_MYSQL_DATABASE=wishlist_db
-  - WISHLIST_MYSQL_USERNAME=wishlist
-  - WISHLIST_MYSQL_PASSWORD=wishlist_password
+- WISHLIST_MYSQL_DATABASE=wishlist_db
+- WISHLIST_MYSQL_USERNAME=wishlist
+- WISHLIST_MYSQL_PASSWORD=wishlist_password
 
 </div>
 </details>
@@ -84,33 +84,6 @@ docker-compose up --build
 ![아키텍처 구조](https://github.com/user-attachments/assets/748f0819-9e1d-418a-a531-e8c3f7ffbe37)
 
 ## **⚙️주요 기능**
-### 🔄 비동기 통신 및 트랜잭션 관리
-
-🎧 Kafka 기반 비동기 메시징
-구성: 생산자(주문 서비스) → Kafka 토픽(orders) → 소비자(결제·재고 서비스)
-목적: 느슨한 결합 및 높은 처리량 보장
-장점: 장애 격리, 수평 확장 지원, 로그 기반 내구성
-
-#### 🌀 Saga 패턴 도입
-- 방식: 이벤트 체이닝(Event Choreography)
-- 흐름:
-주문 생성 이벤트 발행 ->
-재고 서비스에서 재고 확인 및 예약 ->
-결제 서비스에서 결제 시도 ->
-상태 이벤트 발행 ->
-실패 시 보상 트랜잭션 수행
-- 효과: 원자성 보장, 보상 메커니즘, 이벤트 로그를 통한 가시성
-
-#### 📦 Outbox 패턴 적용
-- 개념: 내부 DB와 메시징 시스템 간 이중 커밋 문제 해결
-- 구현:
-주문 테이블 + Outbox 테이블에 동시 삽입
-스케줄러/커넥터로 Outbox 폴링
-Kafka로 이벤트 전송 후 레코드 마킹
-- 이점: 트랜잭션 일관성, 분산 트랜잭션 불필요, 전송 모니터링 가능
-
-
-## **⚙️그 외 기능**
 1. 한정 수량 상품 구매 최적화
 - Redis 기반 상품 재고 관리로 데이터베이스 부하 감소 및 성능 향상
 - 스케줄러를 활용한 주문 상태 자동 관리
@@ -159,6 +132,8 @@ Kafka로 이벤트 전송 후 레코드 마킹
 | **Lua 스크립트 적용** | ✅ (정합성 유지) | 117 | 72 |
 
 ### 🔍 결과 분석
+✅ Lua 스크립트 적용 후 TPS가 약 9배 증가
+✅ 평균 응답 시간이 1049ms → 117ms로 88%감소
 ✅ Lua 스크립트 적용 후 TPS가 약 9배 증가  
 ✅ 평균 응답 시간이 1049ms → 117ms로 88%감소  
 ✅ 동시성 성능 향상 결과로 처리 속도와 TPS 모두 대폭 향상
@@ -166,6 +141,8 @@ Kafka로 이벤트 전송 후 레코드 마킹
 ---
 
 ### 🎯 최종 결론
+🔹 Redis 분산락 방식은 동시성 처리를 개선할 수 있지만, 락 경합과 성능 저하 문제가 발생할 수 있음.
+🔹 Lua 스크립트를 활용하면 락 없이 원자적으로 재고를 처리할 수 있어, 성능 향상과 정합성 유지를 동시에 달성할 수 있음.
 🔹 Redis 분산락 방식은 동시성 처리를 개선할 수 있지만, 락 경합과 성능 저하 문제가 발생할 수 있음.  
 🔹 Lua 스크립트를 활용하면 락 없이 원자적으로 재고를 처리할 수 있어, 성능 향상과 정합성 유지를 동시에 달성할 수 있음.  
 🔹 결과적으로, Lua 기반 재고 차감 방식이 더 빠르고 안정적인 해결책이 됨.
@@ -174,22 +151,22 @@ Kafka로 이벤트 전송 후 레코드 마킹
 
 # **트러블슈팅**
 
- **1. 재고 관리 동시성 문제**
-  - 문제:
-    - MSA 환경에서 Feign Client 호출 시 재고 차감 트랜잭션 유지 실패
-    - 주문 서비스와 상품 서비스 간 통신 과정에서 재고 정합성 깨짐
-  - 원인: 
-    - 비관적 락이 서비스 경계를 넘어 전파되지 않음
-    - 분산 트랜잭션 미적용으로 인한 데이터 불일치
-  - 해결: 
-    - Redis를 사용한 재고 관리로 전환
-    - 스케줄러를 통해 Redis의 재고 데이터를 주기적으로 DB와 동기화
-    - 실시간 재고는 Redis에서 관리하고, DB는 최종 정합성 보장
-  - 개선 효과: 
-    - Redis의 빠른 처리 속도로 성능 향상
-    - 주기적 동기화로 안정적인 데이터 관리
+**1. 재고 관리 동시성 문제**
+- 문제:
+- MSA 환경에서 Feign Client 호출 시 재고 차감 트랜잭션 유지 실패
+- 주문 서비스와 상품 서비스 간 통신 과정에서 재고 정합성 깨짐
+- 원인: 
+- 비관적 락이 서비스 경계를 넘어 전파되지 않음
+- 분산 트랜잭션 미적용으로 인한 데이터 불일치
+- 해결: 
+- Redis를 사용한 재고 관리로 전환
+- 스케줄러를 통해 Redis의 재고 데이터를 주기적으로 DB와 동기화
+- 실시간 재고는 Redis에서 관리하고, DB는 최종 정합성 보장
+- 개선 효과: 
+- Redis의 빠른 처리 속도로 성능 향상
+- 주기적 동기화로 안정적인 데이터 관리
 
- **2. 모니터링 시스템 부재**
-  - 문제: 시스템 장애 감지 및 분석 어려움
-  - 원인: 모니터링 도구 부재
-  - 해결: Prometheus와 Grafana를 활용한 모니터링 시스템 구축  
+**2. 모니터링 시스템 부재**
+- 문제: 시스템 장애 감지 및 분석 어려움
+- 원인: 모니터링 도구 부재
+- 해결: Prometheus와 Grafana를 활용한 모니터링 시스템 구축  
