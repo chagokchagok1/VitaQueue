@@ -8,14 +8,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+/**
+ * product-service HTTP 호출 정의(Feign).
+ * 서비스 코드에서 직접 쓰지 말고 {@link ProductServiceAdapter}를 거쳐 호출한다.
+ * (Circuit Breaker·Retry는 어댑터에 적용되어 있다)
+ */
 @FeignClient(name = "product-service")
 public interface ProductServiceClient {
-
-    @GetMapping("/checkCount")
-    Long checkCount(@RequestParam Long productId);
-
-//    @PostMapping("/reserve")
-//    ApiResponse<Boolean> reserveStock(@RequestParam Long productId, @RequestParam Integer quantity);
 
     @GetMapping("/products/{productId}")
     ApiResponse<ProductResponse> getProduct(@PathVariable Long productId);
@@ -25,7 +24,4 @@ public interface ProductServiceClient {
 
     @PostMapping("/{productId}/increase-stock")
     ApiResponse<String> increaseStock(@PathVariable Long productId, @RequestParam Integer quantity);
-
-    @PostMapping("/{productId}/restore-reserved")
-    ApiResponse<String> restoreReservedStock(@PathVariable Long productId, @RequestParam Integer quantity);
 }

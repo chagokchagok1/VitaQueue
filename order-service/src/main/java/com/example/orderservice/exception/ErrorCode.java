@@ -28,6 +28,8 @@ public enum ErrorCode {
     LOCK_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠금 요청을 처리하는 동안 예상치 못한 오류가 발생했습니다."),
     ORDER_CREATION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "주문 생성중 문제가 발생했습니다."),
     PAYMENT_FAILED(HttpStatus.OK, "결제에 실패하였습니다."),
+    UPSTREAM_BAD_REQUEST(HttpStatus.BAD_REQUEST, "연동 서비스가 요청을 처리하지 못했습니다."),
+    EXTERNAL_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "연동 서비스가 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요."),
     ;
 
 
