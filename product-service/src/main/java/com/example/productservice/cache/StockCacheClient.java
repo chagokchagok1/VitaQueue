@@ -38,17 +38,6 @@ public class StockCacheClient {
         return null;
     }
 
-    /** Redis 재고 저장. 실패해도 다음 조회 때 DB에서 다시 채워지므로 포기한다(no-op). */
-    @Retry(name = "redisSetRetry", fallbackMethod = "setStockFallback")
-    @CircuitBreaker(name = "redisSetCircuit")
-    public void setStock(Long productId, Integer stock) {
-        redisService.setValues(STOCK_KEY_PREFIX + productId, String.valueOf(stock));
-    }
-
-    public void setStockFallback(Long productId, Integer stock, Throwable ex) {
-        log.warn("Redis 재고 저장 실패 (productId={}, stock={}), 이유={}", productId, stock, ex.toString());
-    }
-
     /**
      * 재고 키가 없을 때만 초기값을 넣는다(SET NX).
      * 이미 키가 있으면 그 값이 주문으로 차감된 최신 재고이므로 절대 덮어쓰지 않는다.

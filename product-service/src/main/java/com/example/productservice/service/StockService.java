@@ -36,17 +36,25 @@ public class StockService {
         this.stockCacheClient = stockCacheClient;
     }
 
-    // 상품 재고 확인
+    /**
+     * 상품 재고 확인. Redis 값이 기준이고, 키가 없을 때만 DB 값으로 채운다.
+     *
+     * 예전에는 조회할 때마다 GET한 값을 다시 SET했다. GET과 SET 사이에 주문이 재고를 차감하면
+     * 그 차감이 옛 값으로 덮여 사라지고(lost update), 그만큼 더 팔리는 초과 판매가 생겼다.
+     * 지금은 키가 없을 때만 SET NX로 채우므로 이미 차감된 값을 덮어쓰지 않는다.
+     */
     public Integer getProductStockByProductId(Long productId) {
         Integer stock = stockCacheClient.getStock(productId);
-        if (stock != null) {
-            return stock;
-        } else {
-            ProductStockEntity stockEntity = productStockRepository.findByProductId(productId)
-                    .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
-            stockCacheClient.setStock(productId, stockEntity.getStock());
+        if (stock != null) return stock;
+
+        ProductStockEntity stockEntity = productStockRepository.findByProductId(productId)
+                .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
+        if (stockCacheClient.initStockIfAbsent(productId, stockEntity.getStock())) {
             return stockEntity.getStock();
         }
+        // 다른 요청이 먼저 채웠거나 Redis 장애: Redis 값을 다시 읽고, 그래도 없으면 DB 값을 보여준다
+        Integer current = stockCacheClient.getStock(productId);
+        return current != null ? current : stockEntity.getStock();
     }
 
     // 재고 저장
