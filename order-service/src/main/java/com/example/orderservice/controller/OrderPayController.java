@@ -4,6 +4,7 @@ import com.example.orderservice.dto.response.ApiResponse;
 import com.example.orderservice.service.PaymentService;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,14 +19,14 @@ public class OrderPayController {
     }
 
     @PostMapping("/orders/{orderId}/enter")
-    public ApiResponse<String> enterPayment(@PathVariable Long orderId) {
-        String result = paymentService.enterPayment(orderId);
+    public ApiResponse<String> enterPayment(@PathVariable Long orderId, @RequestHeader("X-User-Id") String userId) {
+        String result = paymentService.enterPayment(orderId, Long.valueOf(userId));
         return ApiResponse.success(result);
     }
 
     @PostMapping("/orders/{orderId}/pay")
-    public ApiResponse<String> processPayment(@PathVariable Long orderId) {
-        String result = paymentService.processPayment(orderId);
+    public ApiResponse<String> processPayment(@PathVariable Long orderId, @RequestHeader("X-User-Id") String userId) {
+        String result = paymentService.processPayment(orderId, Long.valueOf(userId));
         return ApiResponse.success(result);
     }
 }
