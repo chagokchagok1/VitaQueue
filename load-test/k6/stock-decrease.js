@@ -36,7 +36,7 @@ export function setup() {
 }
 
 export default function (data) {
-  const res = http.post(`${BASE_URL}/${data.productId}/decrease-stock?quantity=1`, null, { tags: { name: 'decrease' } });
+  const res = http.post(`${BASE_URL}/internal/products/${data.productId}/decrease-stock?quantity=1`, null, { tags: { name: 'decrease' } });
   if (res.status === 200) decreased.add(1);
   else if (res.status === 409) soldOut.add(1);
   else failed.add(1);

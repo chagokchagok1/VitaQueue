@@ -64,7 +64,7 @@ def main():
         t.start()
 
     def order(_):
-        status, _ = call("POST", f"/{product_id}/decrease-stock?quantity=1")
+        status, _ = call("POST", f"/internal/products/{product_id}/decrease-stock?quantity=1")
         return status
 
     start = time.time()
