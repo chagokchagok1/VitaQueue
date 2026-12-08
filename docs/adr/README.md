@@ -1,0 +1,10 @@
+# Architecture Decision Records
+
+되돌리기 어렵거나 다른 설계에 영향을 주는 결정을 기록한다. 새 ADR은 [`0000-template.md`](0000-template.md)를 복사해 다음 번호로 만든다.
+결정을 바꿀 때는 기존 ADR을 고치지 않고 새 ADR을 쓴 뒤 기존 ADR의 상태를 "대체됨"으로 바꾼다.
+
+| 번호 | 제목 | 상태 |
+|---|---|---|
+| [0001](0001-redis-as-stock-source-of-truth.md) | 재고의 기준 데이터를 Redis에 두고 DB는 주기적으로 반영한다 | 채택 |
+| [0002](0002-resilience-scope.md) | Circuit Breaker·Retry는 상품 서비스 호출과 Redis 캐시에만 적용하고 결제에는 적용하지 않는다 | 채택 |
+| [0003](0003-redis-lua-stock-decrease.md) | 재고 차감은 분산 락 대신 Redis Lua 스크립트로 원자적으로 처리한다 | 채택 |
