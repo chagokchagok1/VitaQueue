@@ -1,8 +1,9 @@
 """/errorful-test 적용 전후 비교 실험: 초당 RPS건씩 DURATION초 동안 호출하고 결과를 요약한다."""
+import os
 import json, sys, time, threading, urllib.request, urllib.error, statistics
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = "http://localhost:8083/errorful-test"
+BASE = os.environ.get("BASE_URL", "http://order-service:8083") + "/errorful-test"
 RPS = int(sys.argv[3]) if len(sys.argv) > 3 else 5
 DURATION = int(sys.argv[4]) if len(sys.argv) > 4 else 70
 case_no, resilient = int(sys.argv[1]), sys.argv[2] == "true"

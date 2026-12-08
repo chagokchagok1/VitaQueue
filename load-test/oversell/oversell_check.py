@@ -6,7 +6,7 @@
 
 사용법:
     python3 oversell_check.py [base_url] [stock] [orders] [readers]
-    기본값: http://localhost:8082 100 1000 20
+    기본값: http://product-service:8082 100 1000 20 (서비스와 같은 Docker 네트워크에서 실행)
 """
 import json
 import sys
@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8082"
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://product-service:8082"
 STOCK = int(sys.argv[2]) if len(sys.argv) > 2 else 100
 ORDERS = int(sys.argv[3]) if len(sys.argv) > 3 else 1000
 READERS = int(sys.argv[4]) if len(sys.argv) > 4 else 20
