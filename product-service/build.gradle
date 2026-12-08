@@ -48,6 +48,7 @@ dependencies {
     runtimeOnly 'com.mysql:mysql-connector-j'
     annotationProcessor 'org.projectlombok:lombok'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.testcontainers:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -56,6 +57,8 @@ dependencyManagement {
         mavenBom "org.springframework.cloud:spring-cloud-dependencies:${springCloudVersion}"
         // Spring Cloud BOM이 Resilience4j 일부 모듈을 2.1.0으로 낮춰 버전이 섞이는 문제 방지: 모든 모듈을 2.3.0으로 통일
         mavenBom "io.github.resilience4j:resilience4j-bom:2.3.0"
+        // Boot 3.3 기본 Testcontainers(1.19.x)는 Docker Engine 29의 최소 API 버전을 맞추지 못해 테스트가 시작되지 않음
+        mavenBom "org.testcontainers:testcontainers-bom:1.21.4"
     }
 }
 

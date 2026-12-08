@@ -1,0 +1,174 @@
+package com.example.productservice.service;
+
+import com.example.productservice.cache.StockCacheClient;
+import com.example.productservice.config.StockScriptConfig;
+import com.example.productservice.exception.ErrorCode;
+import com.example.productservice.exception.VitaQueueException;
+import com.example.productservice.jpa.ProductRepository;
+import com.example.productservice.jpa.ProductStockEntity;
+import com.example.productservice.jpa.ProductStockRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.redisson.Redisson;
+import org.redisson.api.RedissonClient;
+import org.redisson.config.Config;
+import org.redisson.spring.data.connection.RedissonConnectionFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.util.Optional;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
+
+/**
+ * 실제 Redis(Testcontainers)에서 재고 차감의 동시성을 검증한다.
+ * DB는 Mock으로 대체한다 (주문 경로는 Redis만 사용).
+ */
+@Testcontainers
+@SpringBootTest(classes = StockConcurrencyTest.TestConfig.class)
+class StockConcurrencyTest {
+
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+    @Configuration
+    @Import({StockService.class, RedisService.class, StockCacheClient.class, StockScriptConfig.class})
+    static class TestConfig {
+        @Bean(destroyMethod = "shutdown")
+        RedissonClient redissonClient() {
+            Config config = new Config();
+            config.useSingleServer().setAddress("redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379));
+            return Redisson.create(config);
+        }
+
+        @Bean
+        StringRedisTemplate stringRedisTemplate(RedissonClient redissonClient) {
+            return new StringRedisTemplate(new RedissonConnectionFactory(redissonClient));
+        }
+    }
+
+    @MockBean ProductRepository productRepository;
+    @MockBean ProductStockRepository productStockRepository;
+
+    @Autowired StockService stockService;
+    @Autowired StockCacheClient stockCacheClient;
+    @Autowired StringRedisTemplate redisTemplate;
+
+    @BeforeEach
+    void flush() {
+        redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
+    }
+
+    @Test
+    @DisplayName("재고 100개에 주문 1,000건과 상품 조회가 동시에 들어와도 정확히 100건만 성공한다")
+    void noOversellUnderConcurrentOrdersAndReads() throws Exception {
+        long productId = 1L;
+        stockCacheClient.initStockIfAbsent(productId, 100);
+        // 조회 중 캐시 미스가 나더라도 DB 값(100)으로 덮어쓰면 안 된다는 것까지 확인하기 위해 DB 재고도 둔다
+        when(productStockRepository.findByProductId(anyLong()))
+                .thenReturn(Optional.of(new ProductStockEntity().of(productId, 100)));
+
+        int orders = 1_000;
+        ExecutorService pool = Executors.newFixedThreadPool(64);
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger notEnough = new AtomicInteger();
+        AtomicBoolean reading = new AtomicBoolean(true);
+        AtomicInteger reads = new AtomicInteger();
+
+        // 동시 조회 스레드 (예전 구현은 조회가 재고를 덮어써 초과 판매가 났다)
+        ExecutorService readers = Executors.newFixedThreadPool(8);
+        for (int i = 0; i < 8; i++) {
+            readers.submit(() -> {
+                while (reading.get()) {
+                    stockService.getProductStockByProductId(productId);
+                    reads.incrementAndGet();
+                }
+            });
+        }
+
+        CompletableFuture<?>[] futures = new CompletableFuture[orders];
+        for (int i = 0; i < orders; i++) {
+            futures[i] = CompletableFuture.runAsync(() -> {
+                try {
+                    ready.await();
+                    stockService.decreaseStock(productId, 1);
+                    success.incrementAndGet();
+                } catch (VitaQueueException e) {
+                    if (e.getErrorCode() == ErrorCode.STOCK_NOT_ENOUGH) notEnough.incrementAndGet();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }, pool);
+        }
+        ready.countDown();
+        CompletableFuture.allOf(futures).get(60, TimeUnit.SECONDS);
+        reading.set(false);
+        readers.shutdown();
+        readers.awaitTermination(10, TimeUnit.SECONDS);
+        pool.shutdown();
+
+        assertThat(reads.get()).isPositive();
+        assertThat(success.get()).isEqualTo(100);
+        assertThat(notEnough.get()).isEqualTo(900);
+        assertThat(redisTemplate.opsForValue().get("product-Stock:" + productId)).isEqualTo("0");
+    }
+
+    @Test
+    @DisplayName("Redis에 재고 키가 없으면 DB 값으로 채운 뒤 차감한다")
+    void decreaseLoadsFromDbWhenKeyMissing() {
+        when(productStockRepository.findByProductId(2L))
+                .thenReturn(Optional.of(new ProductStockEntity().of(2L, 5)));
+
+        stockService.decreaseStock(2L, 2);
+
+        assertThat(redisTemplate.opsForValue().get("product-Stock:2")).isEqualTo("3");
+    }
+
+    @Test
+    @DisplayName("Redis에도 DB에도 재고가 없으면 재고 부족이 아니라 재고 없음(404)으로 응답한다")
+    void decreaseWithoutAnyStockIsNotFound() {
+        when(productStockRepository.findByProductId(3L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> stockService.decreaseStock(3L, 1))
+                .isInstanceOfSatisfying(VitaQueueException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("0 이하 수량으로는 차감·복구할 수 없다 (음수 차감이 재고를 늘리지 않게)")
+    void rejectsNonPositiveQuantity() {
+        stockCacheClient.initStockIfAbsent(4L, 10);
+
+        assertThatThrownBy(() -> stockService.decreaseStock(4L, -5)).isInstanceOf(VitaQueueException.class);
+        assertThatThrownBy(() -> stockService.increaseStock(4L, 0)).isInstanceOf(VitaQueueException.class);
+        assertThat(redisTemplate.opsForValue().get("product-Stock:4")).isEqualTo("10");
+    }
+
+    @Test
+    @DisplayName("초기 적재(SET NX)는 이미 차감된 재고를 덮어쓰지 않는다")
+    void initDoesNotOverwrite() {
+        stockCacheClient.initStockIfAbsent(5L, 10);
+        stockService.decreaseStock(5L, 3);
+
+        boolean written = stockCacheClient.initStockIfAbsent(5L, 10);
+
+        assertThat(written).isFalse();
+        assertThat(redisTemplate.opsForValue().get("product-Stock:5")).isEqualTo("7");
+    }
+}
