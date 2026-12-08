@@ -220,6 +220,11 @@ services:
   # 캐시 서버
   my-cache-server:
     image: redis
+    # 재고의 기준 데이터가 Redis에 있으므로(DB는 1분마다 반영) 재시작 시 유실되지 않게 AOF를 켠다.
+    # everysec: 장애 시 최대 약 1초분의 쓰기만 잃는 대신 매 쓰기 fsync보다 빠르다.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - ./data/redis_data:/data
     ports:
       - "6379:6379"
     networks:

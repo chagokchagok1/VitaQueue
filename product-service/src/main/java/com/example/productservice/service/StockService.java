@@ -124,13 +124,18 @@ public class StockService {
     @Scheduled(cron = "0 */1 * * * ?")
     @Transactional
     public void syncRedisToDatabase() {
-        List<String> keys = redisService.getKeys("product-Stock:*");
+        List<String> keys = redisService.scanKeys(STOCK_DATA_PREFIX + "*");
 
         for (String key : keys) {
-            Long productId = Long.valueOf(key.split(":")[1]);
+            Long productId = Long.valueOf(key.substring(STOCK_DATA_PREFIX.length()));
             Integer stock = redisService.getValue(key);
+            if (stock == null) continue;   // SCAN 이후 삭제된 키
 
             ProductStockEntity stockEntity = productStockRepository.findByProductIdWithLock(productId);
+            if (stockEntity == null) {
+                log.warn("Redis에만 있는 재고 키 건너뜀: {}", key);
+                continue;
+            }
             stockEntity.setStock(stock);
         }
 
