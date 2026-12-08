@@ -2,7 +2,7 @@ package com.example.productservice.service;
 
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -60,11 +60,7 @@ public class RedisService {
         redisTemplate.delete(reservedKey);
     }
 
-    public Long executeLuaScript(String luaScript, List<String> keys, List<String> args) {
-        DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
-        redisScript.setScriptText(luaScript);
-        redisScript.setResultType(Long.class);
-
-        return redisTemplate.execute(redisScript, keys, args.toArray());
+    public Long executeScript(RedisScript<Long> script, List<String> keys, String... args) {
+        return redisTemplate.execute(script, keys, (Object[]) args);
     }
 }
