@@ -1,5 +1,6 @@
 package com.example.productservice.service;
 
+import com.example.productservice.cache.StockCacheClient;
 import com.example.productservice.dto.response.ProductResponse;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
@@ -7,8 +8,6 @@ import com.example.productservice.jpa.ProductEntity;
 import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockEntity;
 import com.example.productservice.jpa.ProductStockRepository;
-import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import io.github.resilience4j.retry.annotation.Retry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,15 +25,15 @@ public class ProductReadService {
 
     ProductRepository productRepository;
     ProductStockRepository productStockRepository;
-    RedisService redisService;
+    StockCacheClient stockCacheClient;
 
     @Autowired
     public ProductReadService(ProductRepository productRepository,
                               ProductStockRepository productStockRepository,
-                              RedisService redisService) {
+                              StockCacheClient stockCacheClient) {
         this.productRepository = productRepository;
         this.productStockRepository = productStockRepository;
-        this.redisService = redisService;
+        this.stockCacheClient = stockCacheClient;
     }
 
     public List<ProductResponse> getProducts(Long cursorId, Integer size, Boolean event) {
@@ -61,34 +60,13 @@ public class ProductReadService {
         // 상품 아이디로 상품 조회 / 존재하지 않으면 예외처리
         ProductEntity productEntity = getProductEntity(productId);
 //        ProductStockEntity stockEntity = getProductStockByProductId(productId);
-        Integer stock = getStockFromRedis(productId);
+        Integer stock = stockCacheClient.getStock(productId);
         if (stock == null) {
             ProductStockEntity stockEntity = getProductStockByProductId(productId);
             stock = stockEntity.getStock();
         }
-        setStockToRedis(productId, stock);
+        stockCacheClient.setStock(productId, stock);   // TODO(PR 3): 조회 때마다 덮어쓰는 GET-then-SET → 초과 판매 원인, 제거 예정
         return ProductResponse.fromEntity(productEntity, stock);
-    }
-
-    @Retry(name = "redisSetRetry", fallbackMethod = "fallbackSetStockToRedis")
-    @CircuitBreaker(name = "redisSetCircuit", fallbackMethod = "fallbackSetStockToRedis")
-    private void setStockToRedis(Long productId, Integer stock) {
-        redisService.setValues("product-Stock:" + productId, String.valueOf(stock));
-    }
-
-    private void fallbackSetStockToRedis(Long productId, Integer stock, Throwable ex) {
-        log.warn("Redis SET 실패(productId={}, stock={}), 이유={}", productId, stock, ex.toString());
-    }
-
-    @Retry(name = "redisGetRetry", fallbackMethod = "fallbackGetStockFromRedis")
-    @CircuitBreaker(name = "redisGetCircuit", fallbackMethod = "fallbackGetStockFromRedis")
-    private Integer getStockFromRedis(Long productId) {
-        return redisService.getValue("product-Stock:" + productId);
-    }
-
-    private Integer fallbackGetStockFromRedis(Long productId, Throwable ex) {
-        log.warn("Redis 장애로 재시도/CB 소진 (productId={}), 이유={}", productId, ex.toString());
-        return null;
     }
 
     //상품 확인
