@@ -1,5 +1,6 @@
 package com.example.productservice.service;
 
+import com.example.productservice.cache.StockCacheClient;
 import com.example.productservice.dto.request.ProductRequest;
 import com.example.productservice.dto.request.ProductUpdateRequest;
 import com.example.productservice.exception.ErrorCode;
@@ -11,21 +12,27 @@ import com.example.productservice.jpa.ProductStockRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class ProductWriteService {
 
     ProductRepository productRepository;
     ProductStockRepository productStockRepository;
+    StockCacheClient stockCacheClient;
 
     @Autowired
     public ProductWriteService(ProductRepository productRepository,
-                              ProductStockRepository productStockRepository
+                              ProductStockRepository productStockRepository,
+                              StockCacheClient stockCacheClient
     ) {
         this.productRepository = productRepository;
         this.productStockRepository = productStockRepository;
+        this.stockCacheClient = stockCacheClient;
     }
 
+    @Transactional
     public void setProduct(ProductRequest request, Long userId, String role) {
         // 유저 권한 확인
         validateAdminRole(role);
@@ -33,6 +40,18 @@ public class ProductWriteService {
         ProductEntity productEntity = productRepository.save(new ProductEntity().of(request, userId));
         // 재고 정보 저장
         productStockRepository.save(new ProductStockEntity().of(productEntity.getId(), request.getStock()));
+
+        // 주문은 Redis 재고만 차감하므로 등록 시점에 Redis 재고를 미리 적재한다.
+        // (예전에는 누군가 상품을 조회해야 키가 생겨, 조회 없이 들어온 주문은 모두 재고 부족으로 실패했다)
+        // DB 커밋이 확정된 뒤에 적재해야 롤백된 상품의 재고가 Redis에 남지 않는다.
+        Long productId = productEntity.getId();
+        Integer stock = request.getStock();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                stockCacheClient.initStockIfAbsent(productId, stock);
+            }
+        });
     }
 
     @Transactional

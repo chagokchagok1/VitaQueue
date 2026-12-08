@@ -23,6 +23,11 @@ public class RedisService {
         values.set(key, value);
     }
 
+    /** 키가 없을 때만 저장(SET NX). 저장했으면 true, 이미 있으면 false. */
+    public boolean setIfAbsent(String key, String value) {
+        return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, value));
+    }
+
     public Integer getValue(String key) {
         ValueOperations<String, String> values = redisTemplate.opsForValue();
         String value = values.get(key);

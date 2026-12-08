@@ -48,4 +48,20 @@ public class StockCacheClient {
     public void setStockFallback(Long productId, Integer stock, Throwable ex) {
         log.warn("Redis 재고 저장 실패 (productId={}, stock={}), 이유={}", productId, stock, ex.toString());
     }
+
+    /**
+     * 재고 키가 없을 때만 초기값을 넣는다(SET NX).
+     * 이미 키가 있으면 그 값이 주문으로 차감된 최신 재고이므로 절대 덮어쓰지 않는다.
+     * 실패하면 false를 돌려주고, 키는 다음 조회·주문 때 DB 값으로 다시 채워진다.
+     */
+    @Retry(name = "redisSetRetry", fallbackMethod = "initStockIfAbsentFallback")
+    @CircuitBreaker(name = "redisSetCircuit")
+    public boolean initStockIfAbsent(Long productId, Integer stock) {
+        return redisService.setIfAbsent(STOCK_KEY_PREFIX + productId, String.valueOf(stock));
+    }
+
+    public boolean initStockIfAbsentFallback(Long productId, Integer stock, Throwable ex) {
+        log.warn("Redis 재고 초기화 실패 (productId={}, stock={}), 이유={}", productId, stock, ex.toString());
+        return false;
+    }
 }
