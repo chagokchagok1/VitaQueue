@@ -1,6 +1,6 @@
 package com.example.orderservice.service;
 
-import com.example.orderservice.client.ProductServiceClient;
+import com.example.orderservice.client.ProductServiceAdapter;
 import com.example.orderservice.dto.response.OrderProductResponse;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
@@ -9,8 +9,6 @@ import com.example.orderservice.jpa.OrderEntity;
 import com.example.orderservice.jpa.OrderProductEntity;
 import com.example.orderservice.jpa.OrderProductRepository;
 import com.example.orderservice.jpa.OrderRepository;
-import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import io.github.resilience4j.retry.annotation.Retry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -23,14 +21,14 @@ public class OrderReadService {
 
     private final OrderRepository orderRepository;
     private final OrderProductRepository orderProductRepository;
-    private final ProductServiceClient productService;
+    private final ProductServiceAdapter productServiceAdapter;
 
     public OrderReadService(OrderRepository orderRepository,
                             OrderProductRepository orderProductRepository,
-                            ProductServiceClient productService) {
+                            ProductServiceAdapter productServiceAdapter) {
         this.orderRepository = orderRepository;
         this.orderProductRepository = orderProductRepository;
-        this.productService = productService;
+        this.productServiceAdapter = productServiceAdapter;
     }
 
     // 특정 주문 상세 조회
@@ -82,14 +80,8 @@ public class OrderReadService {
         return orderProductResponseList;
     }
 
-    @Retry(name = "productService", fallbackMethod = "fallbackGetProduct")
-    @CircuitBreaker(name = "productService", fallbackMethod = "fallbackGetProduct")
+    // 상품 서비스 장애 시에도 주문 내역은 보여주도록, 실패하면 빈 상품(이름 "알 수 없는 상품")으로 대체된다
     private ProductResponse getProductResponse(OrderProductEntity orderProductEntity) {
-        return productService.getProduct(orderProductEntity.getProductId()).getResult();
-    }
-
-    private ProductResponse fallbackGetProduct(OrderProductEntity orderProductEntity, Throwable ex) {
-        log.error("ProductService 장애로 주문 상품 조회 실패: orderProductId={}", orderProductEntity.getProductId());
-        return new ProductResponse();
+        return productServiceAdapter.getProductOrUnknown(orderProductEntity.getProductId());
     }
 }

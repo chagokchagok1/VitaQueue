@@ -43,9 +43,14 @@ management:
     enable:
       all: true
 
+errorful:
+  enabled: ${ERRORFUL_ENABLED:false}   # 장애 연출 API(/errorful/case1~3) 활성화 여부
+
 resilience4j:
   circuitbreaker:
-    circuitBreakerAspectOrder: 1
+    # 애스펙트 순서: 값이 작을수록 바깥쪽. Retry(1)가 바깥, CB(2)가 안쪽 → Retry( CircuitBreaker( 호출 ) )
+    # (예전 값 CB=1, Retry=2는 반대로 CB가 바깥이라 Retry의 fallback이 실패를 삼켜 CB가 영영 열리지 않았다)
+    circuitBreakerAspectOrder: 2
     configs:
       default:
         failure-rate-threshold: 40
@@ -62,7 +67,7 @@ resilience4j:
         base-config: default
 
   retry:
-    retry-aspect-order: 2
+    retry-aspect-order: 1
     configs:
       default:
         max-attempts: 3

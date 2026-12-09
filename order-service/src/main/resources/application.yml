@@ -19,6 +19,19 @@ spring:
     show_sql: true
     generate-ddl: true
 
+  cloud:
+    openfeign:
+      client:
+        config:
+          # 모든 Feign 호출의 기본 타임아웃. 설정이 없으면 응답 대기가 60초라
+          # 상대 서비스가 느려질 때 우리 스레드가 오래 묶인다(장애 전파).
+          default:
+            connect-timeout: 1000
+            read-timeout: 3000
+          # 장애 연출 비교 실험의 "적용 전" 클라이언트: 예전 기본값(60초) 그대로
+          errorful-raw:
+            read-timeout: 60000
+
 eureka:
   client:
     register-with-eureka: true
@@ -29,7 +42,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        include: health,info,metrics,prometheus,circuitbreakers,circuitbreakerevents,retries,retryevents
   endpoint:
     health:
       show-details: always
@@ -38,42 +51,47 @@ management:
       export:
         step: 5s
 
+errorful:
+  enabled: ${ERRORFUL_ENABLED:false}   # 장애 연출 비교 실험 엔드포인트(/errorful-test) 활성화 여부
+
 resilience4j:
   circuitbreaker:
-    circuitBreakerAspectOrder: 1
+    # 애스펙트 순서: 값이 작을수록 바깥쪽에서 먼저 실행된다(Spring @Order 규칙).
+    # Retry(1)가 바깥, CB(2)가 안쪽 → Retry( CircuitBreaker( 호출 ) ): 재시도 한 번 한 번이 CB에 기록되고, CB가 열리면 재시도도 멈춘다.
+    circuitBreakerAspectOrder: 2
     configs:
       default:
-        failure-rate-threshold: 30
-        sliding-window-size: 8
-        minimum-number-of-calls: 5
-        wait-duration-in-open-state: 3s
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10                 # 최근 10번 호출로 판단
+        minimum-number-of-calls: 5              # 최소 5번은 호출돼야 실패율 계산
+        failure-rate-threshold: 50              # 실패율 50% 이상이면 OPEN
+        slow-call-duration-threshold: 2s        # 2초 넘게 걸리면 느린 호출
+        slow-call-rate-threshold: 50            # 느린 호출 비율 50% 이상이어도 OPEN
+        wait-duration-in-open-state: 5s         # OPEN 5초 뒤 HALF_OPEN
+        automatic-transition-from-open-to-half-open-enabled: true
         permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:                      # 비즈니스 예외(4xx 변환 포함)는 장애로 세지 않음
+          - com.example.orderservice.exception.VitaQueueException
     instances:
       productService:
-        baseConfig: default
-      productServiceCB:
-        baseConfig: default
-      paymentInit:
-        baseConfig: default
-      payment:
-        baseConfig: default
-        failure-rate-threshold: 50
-        sliding-window-size: 10
-        wait-duration-in-open-state: 5s
+        base-config: default
+      errorful:
+        base-config: default
 
   retry:
-    retry-aspect-order: 2
+    retry-aspect-order: 1            # CB(2)보다 작으므로 바깥쪽
     configs:
       default:
-        max-attempts: 3
-        wait-duration: 300ms
+        max-attempts: 3                         # 최초 1번 + 재시도 2번
+        wait-duration: 200ms
+        retry-exceptions:                       # 일시적 장애만 재시도
+          - feign.RetryableException            #   연결 실패, 타임아웃
+          - feign.FeignException$FeignServerException   # 5xx
+        ignore-exceptions:
+          - com.example.orderservice.exception.VitaQueueException
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException   # CB가 열려 있으면 재시도 안 함
     instances:
       productService:
-        baseConfig: default
-      productServiceCB:
-        baseConfig: default
-      paymentInit:
-        baseConfig: default
-        wait-duration: 300ms
-      payment:
-        baseConfig: default
+        base-config: default
+      errorful:
+        base-config: default
