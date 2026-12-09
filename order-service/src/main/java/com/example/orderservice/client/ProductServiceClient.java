@@ -19,9 +19,9 @@ public interface ProductServiceClient {
     @GetMapping("/products/{productId}")
     ApiResponse<ProductResponse> getProduct(@PathVariable Long productId);
 
-    @PostMapping("/{productId}/decrease-stock")
+    @PostMapping("/internal/products/{productId}/decrease-stock")
     ApiResponse<String> decreaseStock(@PathVariable Long productId, @RequestParam Integer quantity);
 
-    @PostMapping("/{productId}/increase-stock")
+    @PostMapping("/internal/products/{productId}/increase-stock")
     ApiResponse<String> increaseStock(@PathVariable Long productId, @RequestParam Integer quantity);
 }

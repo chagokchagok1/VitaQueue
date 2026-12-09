@@ -1,12 +1,14 @@
 package com.example.productservice.service;
 
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -21,6 +23,11 @@ public class RedisService {
     public void setValues(String key, String value) {
         ValueOperations<String, String> values = redisTemplate.opsForValue();
         values.set(key, value);
+    }
+
+    /** 키가 없을 때만 저장(SET NX). 저장했으면 true, 이미 있으면 false. */
+    public boolean setIfAbsent(String key, String value) {
+        return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, value));
     }
 
     public Integer getValue(String key) {
@@ -42,9 +49,17 @@ public class RedisService {
         redisTemplate.opsForValue().increment(key, value);
     }
 
-    public List<String> getKeys(String pattern) {
-        Set<String> keys = redisTemplate.keys(pattern);
-        return keys != null ? List.copyOf(keys) : List.of();
+    /**
+     * 패턴에 맞는 키 목록. KEYS는 키 전체를 한 번에 훑는 동안 Redis(싱글 스레드)를 막아
+     * 그동안 주문의 재고 차감까지 멈추므로, 커서로 나눠 가져오는 SCAN을 쓴다.
+     */
+    public List<String> scanKeys(String pattern) {
+        List<String> keys = new ArrayList<>();
+        ScanOptions options = ScanOptions.scanOptions().match(pattern).count(500).build();
+        try (Cursor<String> cursor = redisTemplate.scan(options)) {
+            cursor.forEachRemaining(keys::add);
+        }
+        return keys;
     }
 
     public void setExpire(String key, long timeout, TimeUnit timeUnit) {
@@ -55,11 +70,7 @@ public class RedisService {
         redisTemplate.delete(reservedKey);
     }
 
-    public Long executeLuaScript(String luaScript, List<String> keys, List<String> args) {
-        DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
-        redisScript.setScriptText(luaScript);
-        redisScript.setResultType(Long.class);
-
-        return redisTemplate.execute(redisScript, keys, args.toArray());
+    public Long executeScript(RedisScript<Long> script, List<String> keys, String... args) {
+        return redisTemplate.execute(script, keys, (Object[]) args);
     }
 }

@@ -8,6 +8,7 @@ import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockEntity;
 import com.example.productservice.jpa.ProductStockRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,28 +26,46 @@ public class StockService {
     StockCacheClient stockCacheClient;
 
     private static final String STOCK_DATA_PREFIX = "product-Stock:";
+    // Lua 스크립트 반환 코드 (resources/scripts/stock-*.lua)
+    private static final long NOT_ENOUGH = -1L;
+    private static final long KEY_NOT_FOUND = -2L;
+
+    private final RedisScript<Long> stockDecreaseScript;
+    private final RedisScript<Long> stockIncreaseScript;
 
     public StockService(ProductRepository productRepository,
                         ProductStockRepository productStockRepository,
                         RedisService redisService,
-                        StockCacheClient stockCacheClient) {
+                        StockCacheClient stockCacheClient,
+                        RedisScript<Long> stockDecreaseScript,
+                        RedisScript<Long> stockIncreaseScript) {
+        this.stockDecreaseScript = stockDecreaseScript;
+        this.stockIncreaseScript = stockIncreaseScript;
         this.productRepository = productRepository;
         this.productStockRepository = productStockRepository;
         this.redisService = redisService;
         this.stockCacheClient = stockCacheClient;
     }
 
-    // 상품 재고 확인
+    /**
+     * 상품 재고 확인. Redis 값이 기준이고, 키가 없을 때만 DB 값으로 채운다.
+     *
+     * 예전에는 조회할 때마다 GET한 값을 다시 SET했다. GET과 SET 사이에 주문이 재고를 차감하면
+     * 그 차감이 옛 값으로 덮여 사라지고(lost update), 그만큼 더 팔리는 초과 판매가 생겼다.
+     * 지금은 키가 없을 때만 SET NX로 채우므로 이미 차감된 값을 덮어쓰지 않는다.
+     */
     public Integer getProductStockByProductId(Long productId) {
         Integer stock = stockCacheClient.getStock(productId);
-        if (stock != null) {
-            return stock;
-        } else {
-            ProductStockEntity stockEntity = productStockRepository.findByProductId(productId)
-                    .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
-            stockCacheClient.setStock(productId, stockEntity.getStock());
+        if (stock != null) return stock;
+
+        ProductStockEntity stockEntity = productStockRepository.findByProductId(productId)
+                .orElseThrow(() -> new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
+        if (stockCacheClient.initStockIfAbsent(productId, stockEntity.getStock())) {
             return stockEntity.getStock();
         }
+        // 다른 요청이 먼저 채웠거나 Redis 장애: Redis 값을 다시 읽고, 그래도 없으면 DB 값을 보여준다
+        Integer current = stockCacheClient.getStock(productId);
+        return current != null ? current : stockEntity.getStock();
     }
 
     // 재고 저장
@@ -58,46 +77,44 @@ public class StockService {
         productStockEntity.setStock(stockRequest.getStock());
     }
 
+    /**
+     * 재고 차감. 확인과 차감을 Lua 스크립트 하나로 Redis 안에서 원자적으로 처리한다.
+     * 키가 없으면(Redis 데이터 유실, 적재 실패 등) DB 값으로 SET NX 적재 후 한 번만 다시 시도한다.
+     */
     public void decreaseStock(Long productId, Integer quantity) {
-        String stockKey = STOCK_DATA_PREFIX + productId;
-
-        String luaScript =
-                "if redis.call('EXISTS', KEYS[1]) == 1 and tonumber(redis.call('GET', KEYS[1])) >= tonumber(ARGV[1]) then " +
-                        "   return redis.call('DECRBY', KEYS[1], ARGV[1]) " +
-                        "else " +
-                        "   return -1 " +
-                        "end";
-
-        Long updatedStock = redisService.executeLuaScript(luaScript,
-                Collections.singletonList(stockKey), Collections.singletonList(quantity.toString()));
-
-        if (updatedStock == -1) {
+        if (quantity == null || quantity <= 0) {
+            // 음수를 허용하면 DECRBY가 오히려 재고를 늘린다
+            throw new VitaQueueException(ErrorCode.STOCK_DECREASE_NEGATIVE, "재고 차감 수량은 1 이상이어야 합니다.");
+        }
+        long result = runStockScript(stockDecreaseScript, productId, quantity);
+        if (result == KEY_NOT_FOUND) {
+            throw new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND, "현재 재고 정보가 없습니다.");
+        }
+        if (result == NOT_ENOUGH) {
             throw new VitaQueueException(ErrorCode.STOCK_NOT_ENOUGH, "재고 부족");
         }
     }
 
-    // 재고 증가
+    /** 재고 복구 (주문 취소·반품). */
     public void increaseStock(Long productId, Integer quantity) {
-        if (quantity < 0) {
-            throw new VitaQueueException(ErrorCode.STOCK_INCREASE_NEGATIVE, "재고 증가 수량은 음수일 수 없습니다.");
+        if (quantity == null || quantity <= 0) {
+            throw new VitaQueueException(ErrorCode.STOCK_INCREASE_NEGATIVE, "재고 복구 수량은 1 이상이어야 합니다.");
         }
-
-        String stockKey = STOCK_DATA_PREFIX + productId;
-
-        // Lua 스크립트
-        String luaScript =
-                "if redis.call('EXISTS', KEYS[1]) == 1 then " +  // 키가 존재하는지 확인
-                        "   return redis.call('INCRBY', KEYS[1], ARGV[1]) " + // 재고 증가
-                        "else " +
-                        "   return -1 " +  // 재고 정보가 없을 경우 예외 처리
-                        "end";
-
-        Long updatedStock = redisService.executeLuaScript(luaScript,
-                Collections.singletonList(stockKey), Collections.singletonList(quantity.toString()));
-
-        if (updatedStock == -1) {
+        long result = runStockScript(stockIncreaseScript, productId, quantity);
+        if (result == KEY_NOT_FOUND) {
             throw new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND, "현재 재고 정보가 없습니다.");
         }
+    }
+
+    private long runStockScript(RedisScript<Long> script, Long productId, Integer quantity) {
+        List<String> keys = Collections.singletonList(STOCK_DATA_PREFIX + productId);
+        Long result = redisService.executeScript(script, keys, quantity.toString());
+        if (result != null && result == KEY_NOT_FOUND) {
+            // 키가 없을 때만 DB 값으로 채우고(SET NX) 재시도. DB에 재고가 없으면 여기서 PRODUCT_STOCK_NOT_FOUND
+            getProductStockByProductId(productId);
+            result = redisService.executeScript(script, keys, quantity.toString());
+        }
+        return result == null ? KEY_NOT_FOUND : result;
     }
 
 
@@ -107,13 +124,18 @@ public class StockService {
     @Scheduled(cron = "0 */1 * * * ?")
     @Transactional
     public void syncRedisToDatabase() {
-        List<String> keys = redisService.getKeys("product-Stock:*");
+        List<String> keys = redisService.scanKeys(STOCK_DATA_PREFIX + "*");
 
         for (String key : keys) {
-            Long productId = Long.valueOf(key.split(":")[1]);
+            Long productId = Long.valueOf(key.substring(STOCK_DATA_PREFIX.length()));
             Integer stock = redisService.getValue(key);
+            if (stock == null) continue;   // SCAN 이후 삭제된 키
 
             ProductStockEntity stockEntity = productStockRepository.findByProductIdWithLock(productId);
+            if (stockEntity == null) {
+                log.warn("Redis에만 있는 재고 키 건너뜀: {}", key);
+                continue;
+            }
             stockEntity.setStock(stock);
         }
 

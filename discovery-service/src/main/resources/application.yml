@@ -16,7 +16,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: "*"
+        include: health,info   # 헬스체크용만 노출
   health:
     eureka:
       enabled: true

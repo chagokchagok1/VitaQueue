@@ -6,6 +6,13 @@ import com.example.productservice.service.StockService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+/**
+ * 재고 API.
+ *
+ * 재고 저장·차감·복구는 다른 서비스(order-service)만 호출하는 내부 API라 /internal 아래에 둔다.
+ * API Gateway는 /internal 경로를 외부로 라우팅하지 않는다.
+ * (예전에는 /{productId}/decrease-stock 등이 게이트웨이로 노출돼, 로그인한 일반 사용자 누구나 재고를 바꿀 수 있었다)
+ */
 @RestController
 @RequestMapping("/")
 public class StockController {
@@ -22,21 +29,21 @@ public class StockController {
         return stockService.getProductStockByProductId(productId);
     }
 
-    @PostMapping("/saveStockCount")
+    @PostMapping("/internal/products/stock")
     public void saveProductStock(@RequestBody StockRequest stockRequest) {
         stockService.saveProductStock(stockRequest);
     }
 
-    @PostMapping("/{productId}/decrease-stock")
+    @PostMapping("/internal/products/{productId}/decrease-stock")
     public ApiResponse<String> decreaseStock(@PathVariable Long productId, @RequestParam Integer quantity) {
         stockService.decreaseStock(productId, quantity);
         return ApiResponse.success("재고가 감소되었습니다.");
     }
 
-    @PostMapping("/{productId}/increase-stock")
+    @PostMapping("/internal/products/{productId}/increase-stock")
     public ApiResponse<String> increaseStock(@PathVariable Long productId, @RequestParam Integer quantity) {
         stockService.increaseStock(productId, quantity);
-        return ApiResponse.success("재고가 감소되었습니다.");
+        return ApiResponse.success("재고가 복구되었습니다.");
     }
 
 }

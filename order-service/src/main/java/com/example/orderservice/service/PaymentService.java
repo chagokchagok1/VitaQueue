@@ -33,8 +33,8 @@ public class PaymentService {
 
     // 1) 결제 진입
     @Transactional
-    public String enterPayment(Long orderId) {
-        OrderEntity order = getOrder(orderId);
+    public String enterPayment(Long orderId, Long userId) {
+        OrderEntity order = getOwnedOrder(orderId, userId);
         if (order.getStatus() != OrderStatus.CREATED) {
             throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
         }
@@ -48,8 +48,8 @@ public class PaymentService {
 
     // 2) 결제 시도
     @Transactional
-    public String processPayment(Long orderId) {
-        OrderEntity order = getOrder(orderId);
+    public String processPayment(Long orderId, Long userId) {
+        OrderEntity order = getOwnedOrder(orderId, userId);
         if (order.getStatus() != OrderStatus.PAYMENT_ENTERED) {
             throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
         }
@@ -65,9 +65,14 @@ public class PaymentService {
         return Math.random() < SIMULATED_FAILURE_RATE;
     }
 
-    private OrderEntity getOrder(Long orderId) {
-        return orderRepository.findById(orderId)
+    /** 본인 주문만 결제할 수 있다 (예전에는 주문 번호만 알면 다른 사용자의 주문도 결제 진입·결제가 가능했다) */
+    private OrderEntity getOwnedOrder(Long orderId, Long userId) {
+        OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new VitaQueueException(ErrorCode.ORDER_NOT_FOUND,
                         "해당 주문이 존재하지 않습니다."));
+        if (!order.getUserId().equals(userId)) {
+            throw new VitaQueueException(ErrorCode.INVALID_PERMISSION, "해당 주문에 대한 권한이 없습니다.");
+        }
+        return order;
     }
 }
