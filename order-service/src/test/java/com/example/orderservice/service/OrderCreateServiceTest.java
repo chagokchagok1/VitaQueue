@@ -4,6 +4,7 @@ import com.example.orderservice.client.ProductServiceAdapter;
 import com.example.orderservice.dto.request.OrderRequest;
 import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ProductResponse;
+import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.OrderProductRepository;
 import com.example.orderservice.jpa.OrderRepository;
@@ -15,6 +16,7 @@ import org.mockito.InOrder;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -60,9 +62,27 @@ class OrderCreateServiceTest {
         verify(productServiceAdapter, never()).decreaseStocks(any());
     }
 
+    @Test
+    @DisplayName("오픈 전 상품이 있으면 주문을 저장하지 않고 거절한다")
+    void beforeOpen_isRejectedWithoutWriting() {
+        givenProduct(1L, 10, true);
+        givenProduct(2L, 10, false);
+
+        assertThatThrownBy(() -> orderCreateService.saveOrder(List.of(item(1L, 1), item(2L, 1)), 7L))
+                .isInstanceOfSatisfying(VitaQueueException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SALE_NOT_OPEN));
+
+        verifyNoInteractions(orderRepository, orderProductRepository);
+        verify(productServiceAdapter, never()).decreaseStocks(any());
+    }
+
     private void givenStock(Long productId, int stock) {
+        givenProduct(productId, stock, true);
+    }
+
+    private void givenProduct(Long productId, int stock, boolean saleOpen) {
         when(productServiceAdapter.getProduct(productId))
-                .thenReturn(new ProductResponse(productId, "상품", 1L, BigDecimal.valueOf(1000), "설명", stock));
+                .thenReturn(new ProductResponse(productId, "상품", 1L, BigDecimal.valueOf(1000), "설명", stock, saleOpen));
     }
 
     private static OrderRequest item(Long productId, Integer quantity) {

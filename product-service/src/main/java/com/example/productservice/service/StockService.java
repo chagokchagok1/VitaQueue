@@ -5,6 +5,7 @@ import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.dto.request.StockRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
+import com.example.productservice.jpa.ProductEntity;
 import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockEntity;
 import com.example.productservice.jpa.ProductStockRepository;
@@ -14,9 +15,13 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -31,6 +36,10 @@ public class StockService {
     // Lua 스크립트 반환 코드 (resources/scripts/stock-*.lua)
     private static final long NOT_ENOUGH = -1L;
     private static final long KEY_NOT_FOUND = -2L;
+
+    // 오픈이 확인된 상품. 한 번 열린 상품은 다시 닫히지 않으므로 다음 차감부터 DB 조회를 건너뛴다.
+    // 오픈 시각을 수정하는 기능을 만든다면 이미 열린 상품의 수정은 막아야 한다
+    private final Set<Long> openedProductIds = ConcurrentHashMap.newKeySet();
 
     private final RedisScript<Long> stockDecreaseScript;
     private final RedisScript<Long> stockDecreaseAllScript;
@@ -88,6 +97,7 @@ public class StockService {
      */
     public void decreaseStock(Long productId, Integer quantity) {
         validateDecreaseQuantity(quantity);
+        validateOpen(Set.of(productId));
         checkDecreaseResult(runStockScript(stockDecreaseScript, Map.of(productId, quantity)));
     }
 
@@ -105,7 +115,26 @@ public class StockService {
             quantities.merge(request.productId(), request.quantity(), Math::addExact);
         }
         if (quantities.isEmpty()) return;
+        validateOpen(quantities.keySet());
         checkDecreaseResult(runStockScript(stockDecreaseAllScript, quantities));
+    }
+
+    /**
+     * 오픈 시각 확인. 모든 재고 차감이 거치는 이곳에서 최종 판단한다.
+     * 재고와 달리 한 번 지난 오픈 시각은 다시 미래가 되지 않으므로, 차감과 묶지 않고 앞에서 확인해도 된다.
+     */
+    private void validateOpen(Set<Long> productIds) {
+        Set<Long> unknownIds = productIds.stream()
+                .filter(id -> !openedProductIds.contains(id)).collect(Collectors.toSet());
+        if (unknownIds.isEmpty()) return;
+
+        List<ProductEntity> products = productRepository.findAllById(unknownIds);
+        if (products.size() != unknownIds.size()) throw new VitaQueueException(ErrorCode.PRODUCT_NOT_FOUND);
+        Instant now = Instant.now();
+        if (!products.stream().allMatch(product -> product.isOpenAt(now))) {
+            throw new VitaQueueException(ErrorCode.SALE_NOT_OPEN);
+        }
+        openedProductIds.addAll(unknownIds);
     }
 
     private void validateDecreaseQuantity(Integer quantity) {

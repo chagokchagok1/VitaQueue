@@ -8,12 +8,8 @@ import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -68,16 +64,5 @@ public class ProductReadService {
         if (productEntity == null)
             throw new VitaQueueException(ErrorCode.PRODUCT_NOT_FOUND, String.format("%d번 상품은 존재하지 않습니다.", productId));
         return productEntity;
-    }
-
-    @Scheduled(cron = "0 0 * * * ?") // 매 정각마다 실행
-    @Transactional
-    public void updateFlashSaleProducts() {
-        Timestamp currentTime = Timestamp.from(Instant.now());
-        List<ProductEntity> productsToUpdate = productRepository.findFlashSaleProducts(currentTime);
-        for (ProductEntity product : productsToUpdate) {
-            product.updateFlashSaleOpen(true);
-        }
-        productRepository.saveAll(productsToUpdate);
     }
 }

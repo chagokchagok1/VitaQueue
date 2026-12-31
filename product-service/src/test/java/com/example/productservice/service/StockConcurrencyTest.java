@@ -5,6 +5,7 @@ import com.example.productservice.config.StockScriptConfig;
 import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
+import com.example.productservice.jpa.ProductEntity;
 import com.example.productservice.jpa.ProductRepository;
 import com.example.productservice.jpa.ProductStockEntity;
 import com.example.productservice.jpa.ProductStockRepository;
@@ -26,15 +27,21 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -74,6 +81,11 @@ class StockConcurrencyTest {
     @BeforeEach
     void flush() {
         redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
+        // 기본은 모든 상품이 일반 상품(항상 판매 중)
+        when(productRepository.findAllById(any())).thenAnswer(invocation -> {
+            Iterable<Long> ids = invocation.getArgument(0);
+            return StreamSupport.stream(ids.spliterator(), false).map(id -> product(id, false, null)).toList();
+        });
     }
 
     @Test
@@ -252,6 +264,44 @@ class StockConcurrencyTest {
         assertRejected(ErrorCode.STOCK_DECREASE_NEGATIVE, item(10L, 5), item(10L, -4));
 
         assertThat(stockOf(10L)).isEqualTo("10");
+    }
+
+    @Test
+    @DisplayName("오픈 전 상품이 하나라도 있으면 아무 상품도 차감하지 않는다")
+    void decreaseAll_beforeOpen_changesNothing() {
+        stockCacheClient.initStockIfAbsent(20L, 10);
+        stockCacheClient.initStockIfAbsent(21L, 10);
+        doReturn(List.of(product(20L, false, null), product(21L, true, Instant.now().plusSeconds(60))))
+                .when(productRepository).findAllById(any());
+
+        assertRejected(ErrorCode.SALE_NOT_OPEN, item(20L, 1), item(21L, 1));
+
+        assertThat(stockOf(20L)).isEqualTo("10");
+        assertThat(stockOf(21L)).isEqualTo("10");
+    }
+
+    @Test
+    @DisplayName("단일 상품 차감도 오픈 전에는 거절하고, 오픈 후에는 차감한다")
+    void decrease_followsOpenTime() {
+        stockCacheClient.initStockIfAbsent(12L, 10);
+        doReturn(List.of(product(12L, true, Instant.now().plusSeconds(60)))).when(productRepository).findAllById(any());
+        assertThatThrownBy(() -> stockService.decreaseStock(12L, 1))
+                .isInstanceOfSatisfying(VitaQueueException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SALE_NOT_OPEN));
+        assertThat(stockOf(12L)).isEqualTo("10");
+
+        doReturn(List.of(product(12L, true, Instant.now().minusSeconds(1)))).when(productRepository).findAllById(any());
+        stockService.decreaseStock(12L, 1);
+        assertThat(stockOf(12L)).isEqualTo("9");
+
+        // 한 번 열린 것을 확인한 상품은 다시 조회하지 않는다 (거절 1번 + 첫 성공 1번)
+        stockService.decreaseStock(12L, 1);
+        assertThat(stockOf(12L)).isEqualTo("8");
+        verify(productRepository, times(2)).findAllById(any());
+    }
+
+    private static ProductEntity product(Long id, boolean flashSale, Instant startAt) {
+        return ProductEntity.builder().id(id).isFlashSale(flashSale).startAt(startAt).build();
     }
 
     private void assertRejected(ErrorCode expected, StockDecreaseRequest... items) {

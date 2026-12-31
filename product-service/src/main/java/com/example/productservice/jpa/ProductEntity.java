@@ -44,11 +44,8 @@ public class ProductEntity {
     @Column(name = "is_flash_sale", nullable = false)
     private boolean isFlashSale;
 
-    @Column(name = "is_flash_sale_open", nullable = false)
-    private boolean isFlashSaleOpen;
-
     @Column(name = "start_at")
-    private Timestamp startAt;
+    private Instant startAt;
 
     @Column(name = "registered_at")
     private Timestamp registeredAt;
@@ -77,11 +74,17 @@ public class ProductEntity {
         productEntity.setDescript(request.getDescript());
         productEntity.setCategory(request.getCategory());
         productEntity.setFlashSale(request.isFlashSale());
+        if (request.getStartAt() != null) productEntity.setStartAt(request.getStartAt().toInstant());
 
         return productEntity;
     }
 
-    public void updateFlashSaleOpen(boolean eventOpen) {
-        this.isFlashSaleOpen = true;
+    /**
+     * 지금 살 수 있는 상품인지. "열림" 상태를 저장해 두지 않고 물어볼 때마다 계산하므로
+     * 상태를 바꿔 줄 스케줄러가 필요 없고, 오픈 시각 정각부터 바로 열린다.
+     */
+    public boolean isOpenAt(Instant now) {
+        if (!isFlashSale) return true;
+        return startAt != null && !now.isBefore(startAt);
     }
 }

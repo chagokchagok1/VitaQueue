@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.stream.IntStream;
 
 @Service
 @Slf4j
@@ -39,8 +40,11 @@ public class OrderCreateService {
         String address = extractAddress(orderSaveRequestList);
         String phone = extractPhone(orderSaveRequestList);
 
+        // 살 수 없는 주문은 DB에 쓰기 전에 거절한다
+        List<ProductResponse> products = orderSaveRequestList.stream().map(this::getOrderableProduct).toList();
+
         OrderEntity savedOrder = createOrder(userId, address, phone);
-        List<OrderProductEntity> orderProductList = createOrderProducts(userId, orderSaveRequestList, savedOrder);
+        List<OrderProductEntity> orderProductList = createOrderProducts(userId, orderSaveRequestList, products, savedOrder);
         orderProductRepository.saveAll(orderProductList);
         updateTotalPrice(savedOrder, orderProductList);
 
@@ -73,22 +77,30 @@ public class OrderCreateService {
                 .build());
     }
 
-    private List<OrderProductEntity> createOrderProducts(Long userId, List<OrderRequest> orderRequests, OrderEntity savedOrder) {
-        return orderRequests.stream()
-                .map(orderRequest -> createOrderProduct(userId, savedOrder, orderRequest))
-                .toList();
-    }
-
-    private OrderProductEntity createOrderProduct(Long userId, OrderEntity savedOrder, OrderRequest orderRequest) {
-
-        // 이미 품절인 주문을 빨리 거절하기 위한 확인이다. 이 뒤에 재고가 바뀔 수 있으므로
-        // 실제 판정은 product-service가 차감할 때 원자적으로 다시 한다
+    /**
+     * 오픈 전이거나 이미 품절인 주문을 빨리 거절하기 위한 확인이다. 이 뒤에 재고가 바뀔 수 있으므로
+     * 실제 판정은 product-service가 차감할 때 다시 한다.
+     */
+    private ProductResponse getOrderableProduct(OrderRequest orderRequest) {
         ProductResponse product = productServiceAdapter.getProduct(orderRequest.getProductId());
+        if (Boolean.FALSE.equals(product.getSaleOpen())) {
+            throw new VitaQueueException(ErrorCode.SALE_NOT_OPEN);
+        }
         if (orderRequest.getQuantity() > product.getStock()) {
             throw new VitaQueueException(ErrorCode.STOCK_NOT_ENOUGH, "재고가 부족합니다.");
         }
-        BigDecimal price = product.getPrice();
+        return product;
+    }
 
+    // products는 orderRequests와 같은 순서다
+    private List<OrderProductEntity> createOrderProducts(Long userId, List<OrderRequest> orderRequests,
+                                                         List<ProductResponse> products, OrderEntity savedOrder) {
+        return IntStream.range(0, orderRequests.size())
+                .mapToObj(i -> createOrderProduct(userId, savedOrder, orderRequests.get(i), products.get(i).getPrice()))
+                .toList();
+    }
+
+    private OrderProductEntity createOrderProduct(Long userId, OrderEntity savedOrder, OrderRequest orderRequest, BigDecimal price) {
         return OrderProductEntity.builder()
                 .order(savedOrder)
                 .userId(userId)
@@ -97,7 +109,6 @@ public class OrderCreateService {
                 .price(price.multiply(BigDecimal.valueOf(orderRequest.getQuantity())))
                 .status(OrderStatus.CREATED)
                 .build();
-
     }
 
     private List<StockDecreaseRequest> toStockRequests(List<OrderRequest> orderRequests) {
