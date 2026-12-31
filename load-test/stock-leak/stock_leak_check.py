@@ -34,7 +34,8 @@ def token(user_id, role):
     return (head + b"." + body + b"." + sign).decode()
 
 
-ADMIN, USER = token(1, "ROLE_ADMIN"), token(1000, "ROLE_USER")
+# 주문 내역이 쌓이면 조회가 느려지므로 실행마다 다른 사용자를 쓴다
+ADMIN, USER = token(1, "ROLE_ADMIN"), token(int(time.time()), "ROLE_USER")
 
 
 def call(method, path, body=None, auth=USER):
