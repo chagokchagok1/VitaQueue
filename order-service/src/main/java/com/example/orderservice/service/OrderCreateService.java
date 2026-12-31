@@ -2,6 +2,7 @@ package com.example.orderservice.service;
 
 import com.example.orderservice.client.ProductServiceAdapter;
 import com.example.orderservice.dto.request.OrderRequest;
+import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
@@ -42,6 +43,11 @@ public class OrderCreateService {
         List<OrderProductEntity> orderProductList = createOrderProducts(userId, orderSaveRequestList, savedOrder);
         orderProductRepository.saveAll(orderProductList);
         updateTotalPrice(savedOrder, orderProductList);
+
+        // 재고 차감은 이 트랜잭션이 롤백돼도 되돌아가지 않는다. 차감 뒤에 실패할 작업이 남지 않도록
+        // 밀려 있는 SQL(총액 UPDATE)을 먼저 실행하고, 차감은 마지막에 한 번만 호출한다
+        orderRepository.flush();
+        productServiceAdapter.decreaseStocks(toStockRequests(orderSaveRequestList));
         return savedOrder.getId();
     }
 
@@ -75,18 +81,14 @@ public class OrderCreateService {
 
     private OrderProductEntity createOrderProduct(Long userId, OrderEntity savedOrder, OrderRequest orderRequest) {
 
-        // (1) 재고 조회
+        // 이미 품절인 주문을 빨리 거절하기 위한 확인이다. 이 뒤에 재고가 바뀔 수 있으므로
+        // 실제 판정은 product-service가 차감할 때 원자적으로 다시 한다
         ProductResponse product = productServiceAdapter.getProduct(orderRequest.getProductId());
-        Integer stock = product.getStock();
-        if (orderRequest.getQuantity() > stock) {
+        if (orderRequest.getQuantity() > product.getStock()) {
             throw new VitaQueueException(ErrorCode.STOCK_NOT_ENOUGH, "재고가 부족합니다.");
         }
-
-        // (2) 재고 감소 → 어댑터(별도 빈)를 거쳐야 Circuit Breaker가 적용된다
-        productServiceAdapter.decreaseStock(orderRequest.getProductId(), orderRequest.getQuantity());
         BigDecimal price = product.getPrice();
 
-        // (3) OrderProductEntity 생성
         return OrderProductEntity.builder()
                 .order(savedOrder)
                 .userId(userId)
@@ -96,6 +98,12 @@ public class OrderCreateService {
                 .status(OrderStatus.CREATED)
                 .build();
 
+    }
+
+    private List<StockDecreaseRequest> toStockRequests(List<OrderRequest> orderRequests) {
+        return orderRequests.stream()
+                .map(request -> new StockDecreaseRequest(request.getProductId(), request.getQuantity()))
+                .toList();
     }
 
     private void updateTotalPrice(OrderEntity order, List<OrderProductEntity> orderProducts) {

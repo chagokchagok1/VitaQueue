@@ -1,0 +1,71 @@
+package com.example.orderservice.service;
+
+import com.example.orderservice.client.ProductServiceAdapter;
+import com.example.orderservice.dto.request.OrderRequest;
+import com.example.orderservice.dto.request.StockDecreaseRequest;
+import com.example.orderservice.dto.response.ProductResponse;
+import com.example.orderservice.exception.VitaQueueException;
+import com.example.orderservice.jpa.OrderProductRepository;
+import com.example.orderservice.jpa.OrderRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+class OrderCreateServiceTest {
+
+    OrderRepository orderRepository = mock(OrderRepository.class);
+    OrderProductRepository orderProductRepository = mock(OrderProductRepository.class);
+    ProductServiceAdapter productServiceAdapter = mock(ProductServiceAdapter.class);
+    OrderCreateService orderCreateService =
+            new OrderCreateService(orderRepository, orderProductRepository, productServiceAdapter);
+
+    @BeforeEach
+    void setUp() {
+        when(orderRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    @DisplayName("재고 차감은 DB 작업을 모두 실행한 뒤 마지막에, 상품 전체를 한 번에 요청한다")
+    void decreasesAllStocksOnceAtTheEnd() {
+        givenStock(1L, 10);
+        givenStock(2L, 10);
+
+        orderCreateService.saveOrder(List.of(item(1L, 1), item(2L, 3)), 7L);
+
+        InOrder inOrder = inOrder(orderProductRepository, orderRepository, productServiceAdapter);
+        inOrder.verify(orderProductRepository).saveAll(any());
+        inOrder.verify(orderRepository).flush();
+        inOrder.verify(productServiceAdapter).decreaseStocks(
+                List.of(new StockDecreaseRequest(1L, 1), new StockDecreaseRequest(2L, 3)));
+        inOrder.verifyNoMoreInteractions();
+    }
+
+    @Test
+    @DisplayName("뒤 상품이 이미 품절이면 재고 차감을 요청하지 않는다")
+    void soldOutProduct_neverRequestsDecrease() {
+        givenStock(1L, 10);
+        givenStock(2L, 0);
+
+        assertThatThrownBy(() -> orderCreateService.saveOrder(List.of(item(1L, 1), item(2L, 1)), 7L))
+                .isInstanceOf(VitaQueueException.class);
+
+        verify(productServiceAdapter, never()).decreaseStocks(any());
+    }
+
+    private void givenStock(Long productId, int stock) {
+        when(productServiceAdapter.getProduct(productId))
+                .thenReturn(new ProductResponse(productId, "상품", 1L, BigDecimal.valueOf(1000), "설명", stock));
+    }
+
+    private static OrderRequest item(Long productId, Integer quantity) {
+        return new OrderRequest(productId, quantity, "서울시 테스트구 테스트로 1길 1", "010-1234-5678");
+    }
+}

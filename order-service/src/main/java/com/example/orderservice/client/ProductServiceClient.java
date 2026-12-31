@@ -1,12 +1,16 @@
 package com.example.orderservice.client;
 
+import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ApiResponse;
 import com.example.orderservice.dto.response.ProductResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+
+import java.util.List;
 
 /**
  * product-service HTTP 호출 정의(Feign).
@@ -19,8 +23,8 @@ public interface ProductServiceClient {
     @GetMapping("/products/{productId}")
     ApiResponse<ProductResponse> getProduct(@PathVariable Long productId);
 
-    @PostMapping("/internal/products/{productId}/decrease-stock")
-    ApiResponse<String> decreaseStock(@PathVariable Long productId, @RequestParam Integer quantity);
+    @PostMapping("/internal/products/decrease-stock")
+    ApiResponse<String> decreaseStocks(@RequestBody List<StockDecreaseRequest> requests);
 
     @PostMapping("/internal/products/{productId}/increase-stock")
     ApiResponse<String> increaseStock(@PathVariable Long productId, @RequestParam Integer quantity);

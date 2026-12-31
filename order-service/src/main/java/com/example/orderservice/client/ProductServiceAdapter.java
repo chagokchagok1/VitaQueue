@@ -1,10 +1,13 @@
 package com.example.orderservice.client;
 
+import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ProductResponse;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
 
 /**
  * product-service 호출 전용 어댑터.
@@ -50,10 +53,10 @@ public class ProductServiceAdapter {
         return new ProductResponse();
     }
 
-    /** 재고 차감. 멱등하지 않으므로 Retry 없이 CB만 적용한다. */
+    /** 한 주문의 재고 차감. 전부 차감되거나 전부 거절된다. 멱등하지 않으므로 Retry 없이 CB만 적용한다. */
     @CircuitBreaker(name = PRODUCT_SERVICE)
-    public void decreaseStock(Long productId, Integer quantity) {
-        productServiceClient.decreaseStock(productId, quantity);
+    public void decreaseStocks(List<StockDecreaseRequest> requests) {
+        productServiceClient.decreaseStocks(requests);
     }
 
     /** 재고 복구. 멱등하지 않으므로 Retry 없이 CB만 적용한다. */

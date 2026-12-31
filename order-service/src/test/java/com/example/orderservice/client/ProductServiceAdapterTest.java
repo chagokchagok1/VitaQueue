@@ -1,5 +1,6 @@
 package com.example.orderservice.client;
 
+import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
@@ -22,11 +23,12 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
@@ -43,6 +45,8 @@ class ProductServiceAdapterTest {
     @Import(ProductServiceAdapter.class)
     static class TestConfig {
     }
+
+    private static final List<StockDecreaseRequest> ONE_ITEM = List.of(new StockDecreaseRequest(1L, 1));
 
     @MockBean
     ProductServiceClient productServiceClient;
@@ -85,27 +89,27 @@ class ProductServiceAdapterTest {
 
     @Test
     @DisplayName("재고 차감은 멱등하지 않아서 장애가 나도 재시도하지 않는다")
-    void decreaseStock_isNotRetried() {
-        when(productServiceClient.decreaseStock(anyLong(), anyInt())).thenThrow(serverError());
+    void decreaseStocks_isNotRetried() {
+        when(productServiceClient.decreaseStocks(anyList())).thenThrow(serverError());
 
-        assertThatThrownBy(() -> adapter.decreaseStock(1L, 1)).isInstanceOf(FeignException.class);
+        assertThatThrownBy(() -> adapter.decreaseStocks(ONE_ITEM)).isInstanceOf(FeignException.class);
 
-        verify(productServiceClient, times(1)).decreaseStock(1L, 1);
+        verify(productServiceClient, times(1)).decreaseStocks(ONE_ITEM);
     }
 
     @Test
     @DisplayName("실패가 쌓이면 CB가 OPEN되고, 이후에는 상품 서비스를 호출하지 않고 즉시 실패한다")
     void circuitOpens_andFailsFast() {
-        when(productServiceClient.decreaseStock(anyLong(), anyInt())).thenThrow(serverError());
+        when(productServiceClient.decreaseStocks(anyList())).thenThrow(serverError());
 
         // minimum-number-of-calls(5)만큼 실패시키면 실패율 100% → OPEN
         for (int i = 0; i < 5; i++) {
-            assertThatThrownBy(() -> adapter.decreaseStock(1L, 1)).isInstanceOf(FeignException.class);
+            assertThatThrownBy(() -> adapter.decreaseStocks(ONE_ITEM)).isInstanceOf(FeignException.class);
         }
         assertThat(productCircuit.getState()).isEqualTo(CircuitBreaker.State.OPEN);
 
-        assertThatThrownBy(() -> adapter.decreaseStock(1L, 1)).isInstanceOf(CallNotPermittedException.class);
-        verify(productServiceClient, times(5)).decreaseStock(1L, 1);   // 6번째는 호출되지 않음
+        assertThatThrownBy(() -> adapter.decreaseStocks(ONE_ITEM)).isInstanceOf(CallNotPermittedException.class);
+        verify(productServiceClient, times(5)).decreaseStocks(ONE_ITEM);   // 6번째는 호출되지 않음
     }
 
     @Test
