@@ -3,6 +3,7 @@ package com.example.productservice.service;
 import com.example.productservice.cache.StockCacheClient;
 import com.example.productservice.config.StockScriptConfig;
 import com.example.productservice.dto.request.StockDecreaseRequest;
+import com.example.productservice.dto.request.StockRestoreRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
 import com.example.productservice.jpa.ProductEntity;
@@ -170,7 +171,7 @@ class StockConcurrencyTest {
         stockCacheClient.initStockIfAbsent(4L, 10);
 
         assertThatThrownBy(() -> stockService.decreaseStock(4L, -5)).isInstanceOf(VitaQueueException.class);
-        assertThatThrownBy(() -> stockService.increaseStock(4L, 0)).isInstanceOf(VitaQueueException.class);
+        assertThatThrownBy(() -> stockService.restoreStocks(4L, List.of(restore(4L, 0)))).isInstanceOf(VitaQueueException.class);
         assertThat(redisTemplate.opsForValue().get("product-Stock:4")).isEqualTo("10");
     }
 
@@ -298,6 +299,51 @@ class StockConcurrencyTest {
         stockService.decreaseStock(12L, 1);
         assertThat(stockOf(12L)).isEqualTo("8");
         verify(productRepository, times(2)).findAllById(any());
+    }
+
+    @Test
+    @DisplayName("같은 주문의 복구 요청이 동시에 50번 와도 재고는 한 번만 늘어난다")
+    void restore_sameOrderConcurrently_onlyOnce() {
+        stockCacheClient.initStockIfAbsent(10L, 0);
+        stockCacheClient.initStockIfAbsent(11L, 0);
+
+        ExecutorService pool = Executors.newFixedThreadPool(50);
+        CompletableFuture<?>[] futures = new CompletableFuture[50];
+        for (int i = 0; i < futures.length; i++) {
+            futures[i] = CompletableFuture.runAsync(
+                    () -> stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 2))), pool);
+        }
+        CompletableFuture.allOf(futures).join();
+        pool.shutdown();
+
+        assertThat(stockOf(10L)).isEqualTo("1");
+        assertThat(stockOf(11L)).isEqualTo("2");
+
+        stockService.restoreStocks(2L, List.of(restore(10L, 1)));   // 다른 주문은 따로 복구된다
+        assertThat(stockOf(10L)).isEqualTo("2");
+    }
+
+    @Test
+    @DisplayName("복구할 수 없는 상품이 있으면 아무것도 복구하지 않고, 원인을 고친 뒤 다시 요청하면 한 번만 복구된다")
+    void restore_failsAsAWhole_andCanBeRetried() {
+        stockCacheClient.initStockIfAbsent(10L, 9);
+        when(productStockRepository.findByProductId(11L)).thenReturn(Optional.empty());
+
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1))))
+                    .isInstanceOf(VitaQueueException.class);
+        }
+        assertThat(stockOf(10L)).isEqualTo("9");
+
+        stockCacheClient.initStockIfAbsent(11L, 9);
+        stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1)));
+        stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1)));
+        assertThat(stockOf(10L)).isEqualTo("10");
+        assertThat(stockOf(11L)).isEqualTo("10");
+    }
+
+    private static StockRestoreRequest.Item restore(Long productId, Integer quantity) {
+        return new StockRestoreRequest.Item(productId, quantity);
     }
 
     private static ProductEntity product(Long id, boolean flashSale, Instant startAt) {

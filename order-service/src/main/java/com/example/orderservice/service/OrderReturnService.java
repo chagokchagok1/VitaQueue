@@ -1,6 +1,7 @@
 package com.example.orderservice.service;
 
 import com.example.orderservice.client.ProductServiceAdapter;
+import com.example.orderservice.dto.request.StockRestoreRequest;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.*;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -38,7 +40,7 @@ public class OrderReturnService {
             throw new VitaQueueException(ErrorCode.INVALID_PERMISSION, "해당 주문에 대한 권한이 없습니다.");
         }
 
-        // 주문 상태 확인
+        // 주문 상태 확인 (빠른 거절용. 최종 판정은 아래 changeStatus가 한다)
         if (order.getStatus() != OrderStatus.DELIVERED) {
             throw new VitaQueueException(ErrorCode.INVALID_ORDER_STATE, "배송 완료 상태인 주문만 반품할 수 있습니다.");
         }
@@ -48,18 +50,19 @@ public class OrderReturnService {
             throw new VitaQueueException(ErrorCode.RETURN_PERIOD_EXPIRED, "반품 가능 기간이 지났습니다.");
         }
 
-        // 주문 상태를 반품 요청으로 변경
-        order.updateStatus(OrderStatus.RETURN_REQUESTED);
-        orderRepository.save(order);
-
-        // 해당 주문과 연결된 상품들을 처리
-        List<OrderProductEntity> orderProducts = orderProductRepository.findByOrder(order);
-        for (OrderProductEntity orderProduct : orderProducts) {
-            // 상품 상태를 반품 완료로 변경
-            orderProduct.updateStatus(OrderStatus.RETURNED);
-            // 상품의 재고를 복구 (어댑터를 거쳐야 Circuit Breaker가 적용된다)
-            productServiceAdapter.increaseStock(orderProduct.getProductId(), orderProduct.getQuantity());
+        // 배송 완료일 때만 반품으로 바꾼다 (동시에 요청해도 한 건만 통과)
+        int changed = orderRepository.changeStatus(orderId, OrderStatus.DELIVERED, OrderStatus.RETURN_REQUESTED, Timestamp.from(Instant.now()));
+        if (changed == 0) {
+            throw new VitaQueueException(ErrorCode.INVALID_ORDER_STATE, "배송 완료 상태인 주문만 반품할 수 있습니다.");
         }
+
+        // 상품 상태 변경까지 DB에 먼저 반영하고, 되돌릴 수 없는 재고 복구는 마지막에 한 번만 요청한다
+        List<OrderProductEntity> orderProducts = orderProductRepository.findByOrderId(orderId);
+        orderProducts.forEach(orderProduct -> orderProduct.updateStatus(OrderStatus.RETURNED));
+        orderProductRepository.flush();
+        productServiceAdapter.restoreStocks(new StockRestoreRequest(orderId, orderProducts.stream()
+                .map(orderProduct -> new StockRestoreRequest.Item(orderProduct.getProductId(), orderProduct.getQuantity()))
+                .toList()));
     }
 
     private OrderEntity getOrderInfo(Long orderId) {

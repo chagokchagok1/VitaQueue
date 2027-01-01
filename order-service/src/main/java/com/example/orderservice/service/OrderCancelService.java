@@ -1,6 +1,7 @@
 package com.example.orderservice.service;
 
 import com.example.orderservice.client.ProductServiceAdapter;
+import com.example.orderservice.dto.request.StockRestoreRequest;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.*;
@@ -8,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 
 @Service
@@ -36,24 +39,19 @@ public class OrderCancelService {
             throw new VitaQueueException(ErrorCode.INVALID_PERMISSION, "해당 주문에 대한 권한이 없습니다.");
         }
 
-        // 주문 상태를 확인
-        if (checkOrderStatus(order)) {
+        // 결제 완료일 때만 취소로 바꾼다. 먼저 읽은 상태로 판단하면 동시에 온 취소가 둘 다 통과한다
+        int changed = orderRepository.changeStatus(orderId, OrderStatus.PAYMENT_SUCCESS, OrderStatus.CANCELLED, Timestamp.from(Instant.now()));
+        if (changed == 0) {
             throw new VitaQueueException(ErrorCode.ORDER_CANCELLATION_NOT_ALLOWED, "배송 중 이전에만 주문을 취소할 수 있습니다.");
         }
 
-        // 주문 상태를 취소 완료로 변경
-        order.updateStatus(OrderStatus.CANCELLED);
-        orderRepository.save(order);
-
-        // 해당 주문과 연결된 상품들을 처리
-        List<OrderProductEntity> orderProducts = orderProductRepository.findByOrder(order);
-        for (OrderProductEntity orderProduct : orderProducts) {
-            // 상품 상태를 취소 완료로 변경
-            orderProduct.updateStatus(OrderStatus.CANCELLED);
-
-            // 상품의 재고를 복구 (어댑터를 거쳐야 Circuit Breaker가 적용된다)
-            productServiceAdapter.increaseStock(orderProduct.getProductId(), orderProduct.getQuantity());
-        }
+        // 상품 상태 변경까지 DB에 먼저 반영하고, 되돌릴 수 없는 재고 복구는 마지막에 한 번만 요청한다
+        List<OrderProductEntity> orderProducts = orderProductRepository.findByOrderId(orderId);
+        orderProducts.forEach(orderProduct -> orderProduct.updateStatus(OrderStatus.CANCELLED));
+        orderProductRepository.flush();
+        productServiceAdapter.restoreStocks(new StockRestoreRequest(orderId, orderProducts.stream()
+                .map(orderProduct -> new StockRestoreRequest.Item(orderProduct.getProductId(), orderProduct.getQuantity()))
+                .toList()));
     }
 
     // 주문 조회
@@ -65,10 +63,6 @@ public class OrderCancelService {
 
     private static boolean checkUserId(Long userId, OrderEntity order) {
         return order.getUserId().equals(userId);
-    }
-
-    private static boolean checkOrderStatus(OrderEntity order) {
-        return order.getStatus() != OrderStatus.PAYMENT_SUCCESS;
     }
 
 }

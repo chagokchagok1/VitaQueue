@@ -1,6 +1,7 @@
 package com.example.orderservice.client;
 
 import com.example.orderservice.dto.request.StockDecreaseRequest;
+import com.example.orderservice.dto.request.StockRestoreRequest;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
@@ -95,6 +96,17 @@ class ProductServiceAdapterTest {
         assertThatThrownBy(() -> adapter.decreaseStocks(ONE_ITEM)).isInstanceOf(FeignException.class);
 
         verify(productServiceClient, times(1)).decreaseStocks(ONE_ITEM);
+    }
+
+    @Test
+    @DisplayName("재고 복구는 주문당 한 번만 반영되므로 장애가 나면 최대 3번까지 호출한다")
+    void restoreStocks_isRetried() {
+        StockRestoreRequest request = new StockRestoreRequest(1L, List.of(new StockRestoreRequest.Item(1L, 1)));
+        when(productServiceClient.restoreStocks(request)).thenThrow(serverError());
+
+        assertThatThrownBy(() -> adapter.restoreStocks(request)).isInstanceOf(FeignException.class);
+
+        verify(productServiceClient, times(3)).restoreStocks(request);
     }
 
     @Test
