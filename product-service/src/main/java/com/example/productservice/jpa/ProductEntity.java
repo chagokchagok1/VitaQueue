@@ -22,6 +22,8 @@ import java.time.Instant;
 @SQLRestriction("deleted_at is NULL")
 public class ProductEntity {
 
+    private static final int DEFAULT_PURCHASE_LIMIT = 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,6 +48,10 @@ public class ProductEntity {
 
     @Column(name = "start_at")
     private Instant startAt;
+
+    // 1인당 구매 제한. 일반 상품과 제한 도입 전에 등록한 상품은 null
+    @Column(name = "purchase_limit")
+    private Integer purchaseLimit;
 
     @Column(name = "registered_at")
     private Timestamp registeredAt;
@@ -76,7 +82,15 @@ public class ProductEntity {
         productEntity.setFlashSale(request.isFlashSale());
         if (request.getStartAt() != null) productEntity.setStartAt(request.getStartAt().toInstant());
 
+        productEntity.setPurchaseLimit(request.getPurchaseLimit());
+
         return productEntity;
+    }
+
+    /** 실제로 적용할 1인당 구매 제한. 0은 제한 없음(일반 상품)이고, 값이 없는 선착순 상품은 1개로 본다 */
+    public int effectivePurchaseLimit() {
+        if (!isFlashSale) return 0;
+        return purchaseLimit != null ? purchaseLimit : DEFAULT_PURCHASE_LIMIT;
     }
 
     /**

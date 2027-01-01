@@ -12,3 +12,4 @@
 | [0006](0006-check-open-time-on-order.md) | 선착순 상품의 오픈 여부는 저장하지 않고 차감할 때 시각을 비교한다 | 채택 |
 | [0007](0007-idempotent-stock-restore.md) | 취소는 조건부 UPDATE로, 재고 복구는 주문별 기록으로 한 번만 처리한다 | 채택 |
 | [0008](0008-expire-unpaid-orders.md) | 결제 기한이 지난 주문은 스케줄러가 만료시키고, 결제와의 경합은 조건부 UPDATE로 가린다 | 채택 |
+| [0009](0009-purchase-limit-in-stock-script.md) | 1인당 구매 제한은 재고 차감 스크립트에서 함께 확인하고, 제한 수량은 상품마다 바꿀 수 있게 한다 | 채택 |

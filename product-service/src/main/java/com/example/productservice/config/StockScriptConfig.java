@@ -13,11 +13,6 @@ import org.springframework.data.redis.core.script.RedisScript;
 public class StockScriptConfig {
 
     @Bean
-    public RedisScript<Long> stockDecreaseScript() {
-        return RedisScript.of(new ClassPathResource("scripts/stock-decrease.lua"), Long.class);
-    }
-
-    @Bean
     public RedisScript<Long> stockDecreaseAllScript() {
         return RedisScript.of(new ClassPathResource("scripts/stock-decrease-all.lua"), Long.class);
     }

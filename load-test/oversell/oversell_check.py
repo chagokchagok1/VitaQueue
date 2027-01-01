@@ -63,8 +63,9 @@ def main():
     for t in reader_threads:
         t.start()
 
-    def order(_):
-        status, _ = call("POST", f"/internal/products/{product_id}/decrease-stock?quantity=1")
+    def order(i):
+        status, _ = call("POST", "/internal/products/decrease-stock",
+                         {"userId": i + 1, "items": [{"productId": product_id, "quantity": 1}]})
         return status
 
     start = time.time()

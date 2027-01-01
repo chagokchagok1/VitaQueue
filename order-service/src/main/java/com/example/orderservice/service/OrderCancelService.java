@@ -65,9 +65,7 @@ public class OrderCancelService {
         List<OrderProductEntity> orderProducts = orderProductRepository.findByOrderId(orderId);
         orderProducts.forEach(orderProduct -> orderProduct.updateStatus(OrderStatus.CANCELLED));
         orderProductRepository.flush();
-        productServiceAdapter.restoreStocks(new StockRestoreRequest(orderId, orderProducts.stream()
-                .map(orderProduct -> new StockRestoreRequest.Item(orderProduct.getProductId(), orderProduct.getQuantity()))
-                .toList()));
+        productServiceAdapter.restoreStocks(StockRestoreRequest.of(orderId, orderProducts));
         return true;
     }
 

@@ -35,4 +35,7 @@ public class ProductRequest {
 
     // 선착순 상품의 오픈 시각. 서버 시간대에 따라 해석이 달라지지 않도록 오프셋까지 받는다 (예: 2027-01-01T10:30:00+09:00)
     private OffsetDateTime startAt;
+
+    // 선착순 상품의 1인당 구매 제한 (비우면 1개)
+    private Integer purchaseLimit;
 }

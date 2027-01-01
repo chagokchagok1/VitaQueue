@@ -37,6 +37,7 @@ public class ProductWriteService {
         // 유저 권한 확인
         validateAdminRole(role);
         validateStartAt(request);
+        validatePurchaseLimit(request.getPurchaseLimit(), request.isFlashSale());
         // 관리자 권한이면 상품 저장
         ProductEntity productEntity = productRepository.save(new ProductEntity().of(request, userId));
         // 재고 정보 저장
@@ -47,11 +48,10 @@ public class ProductWriteService {
         // DB 커밋이 확정된 뒤에 적재해야 롤백된 상품의 재고가 Redis에 남지 않는다.
         Long productId = productEntity.getId();
         Integer stock = request.getStock();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                stockCacheClient.initStockIfAbsent(productId, stock);
-            }
+        int purchaseLimit = productEntity.effectivePurchaseLimit();
+        afterCommit(() -> {
+            stockCacheClient.initStockIfAbsent(productId, stock);
+            stockCacheClient.initPurchaseLimitIfAbsent(productId, purchaseLimit);
         });
     }
 
@@ -64,6 +64,27 @@ public class ProductWriteService {
         if (request.getName() != null) productEntity.setName(request.getName());
         if (request.getPrice() != null) productEntity.setPrice(request.getPrice());
         if (request.getDescript() != null) productEntity.setDescript(request.getDescript());
+        if (request.getPurchaseLimit() != null) {
+            validatePurchaseLimit(request.getPurchaseLimit(), productEntity.isFlashSale());
+            productEntity.setPurchaseLimit(request.getPurchaseLimit());
+            // 차감은 Redis 값으로 판정한다. 반영에 실패하면 예외가 그대로 전달되어 수정 요청이 오류로 끝난다
+            afterCommit(() -> stockCacheClient.updatePurchaseLimit(productId, request.getPurchaseLimit()));
+        }
+    }
+
+    private static void afterCommit(Runnable action) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    private static void validatePurchaseLimit(Integer limit, boolean flashSale) {
+        if (limit != null && (!flashSale || limit < 1)) {
+            throw new VitaQueueException(ErrorCode.INVALID_PURCHASE_LIMIT);
+        }
     }
 
     // 빠뜨리거나 잘못 넣은 오픈 시각을 조용히 무시하면 판매자는 예약된 줄 알게 되므로 등록을 거절한다

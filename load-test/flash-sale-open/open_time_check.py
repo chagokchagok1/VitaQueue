@@ -20,11 +20,13 @@ from stock_leak_check import ADMIN, call, order, stock  # noqa: E402
 KST = timezone(timedelta(hours=9))
 
 
-def register(start_at, amount=10):
+def register(start_at, amount=10, limit=None):
     body = {"name": f"open-{time.time_ns()}", "price": 1000, "descript": "오픈 시각 확인용", "category": "test",
             "stock": amount, "isFlashSale": True}
     if start_at:
         body["startAt"] = start_at
+    if limit:
+        body["purchaseLimit"] = limit
     status, res = call("POST", "/product-service/products/post", body, ADMIN)
     if status != 200:
         return None, f"{status} {res.get('resultCode')}"
@@ -49,7 +51,7 @@ def main():
     ok &= remain == 10
 
     open_at = time.time() + 4
-    product_id, _ = register(datetime.fromtimestamp(open_at, KST).isoformat(), 100000)
+    product_id, _ = register(datetime.fromtimestamp(open_at, KST).isoformat(), 100000, 100000)   # 한 사람이 계속 주문하므로 제한을 크게 둔다
 
     def keep_ordering(_):
         log = []

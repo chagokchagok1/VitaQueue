@@ -29,7 +29,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
@@ -47,7 +47,8 @@ class ProductServiceAdapterTest {
     static class TestConfig {
     }
 
-    private static final List<StockDecreaseRequest> ONE_ITEM = List.of(new StockDecreaseRequest(1L, 1));
+    private static final StockDecreaseRequest ONE_ITEM =
+            new StockDecreaseRequest(7L, List.of(new StockDecreaseRequest.Item(1L, 1)));
 
     @MockBean
     ProductServiceClient productServiceClient;
@@ -91,7 +92,7 @@ class ProductServiceAdapterTest {
     @Test
     @DisplayName("재고 차감은 멱등하지 않아서 장애가 나도 재시도하지 않는다")
     void decreaseStocks_isNotRetried() {
-        when(productServiceClient.decreaseStocks(anyList())).thenThrow(serverError());
+        when(productServiceClient.decreaseStocks(any())).thenThrow(serverError());
 
         assertThatThrownBy(() -> adapter.decreaseStocks(ONE_ITEM)).isInstanceOf(FeignException.class);
 
@@ -101,7 +102,7 @@ class ProductServiceAdapterTest {
     @Test
     @DisplayName("재고 복구는 주문당 한 번만 반영되므로 장애가 나면 최대 3번까지 호출한다")
     void restoreStocks_isRetried() {
-        StockRestoreRequest request = new StockRestoreRequest(1L, List.of(new StockRestoreRequest.Item(1L, 1)));
+        StockRestoreRequest request = new StockRestoreRequest(1L, 7L, List.of(new StockRestoreRequest.Item(1L, 1)));
         when(productServiceClient.restoreStocks(request)).thenThrow(serverError());
 
         assertThatThrownBy(() -> adapter.restoreStocks(request)).isInstanceOf(FeignException.class);
@@ -112,7 +113,7 @@ class ProductServiceAdapterTest {
     @Test
     @DisplayName("실패가 쌓이면 CB가 OPEN되고, 이후에는 상품 서비스를 호출하지 않고 즉시 실패한다")
     void circuitOpens_andFailsFast() {
-        when(productServiceClient.decreaseStocks(anyList())).thenThrow(serverError());
+        when(productServiceClient.decreaseStocks(any())).thenThrow(serverError());
 
         // minimum-number-of-calls(5)만큼 실패시키면 실패율 100% → OPEN
         for (int i = 0; i < 5; i++) {
