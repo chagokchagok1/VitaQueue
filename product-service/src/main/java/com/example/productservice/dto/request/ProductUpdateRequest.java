@@ -19,4 +19,7 @@ public class ProductUpdateRequest {
     @Size(max = 1000, message = "상품 설명은 1000자 이하로 작성해 주세요")
     private String descript;
 
+    // 1인당 구매 제한. 판매 중에 바꿔도 다음 주문부터 적용된다
+    private Integer purchaseLimit;
+
 }

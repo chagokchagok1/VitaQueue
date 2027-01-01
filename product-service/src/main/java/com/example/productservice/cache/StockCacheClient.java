@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 public class StockCacheClient {
 
     private static final String STOCK_KEY_PREFIX = "product-Stock:";
+    private static final String LIMIT_KEY_PREFIX = "purchase-limit:";
 
     private final RedisService redisService;
 
@@ -52,5 +53,27 @@ public class StockCacheClient {
     public boolean initStockIfAbsentFallback(Long productId, Integer stock, Throwable ex) {
         log.warn("Redis 재고 초기화 실패 (productId={}, stock={}), 이유={}", productId, stock, ex.toString());
         return false;
+    }
+
+    /** 1인당 구매 제한 키가 없을 때만 DB 값으로 채운다. 이미 있는 값은 관리자가 바꾼 최신 값일 수 있어 덮어쓰지 않는다. */
+    @Retry(name = "redisSetRetry", fallbackMethod = "initPurchaseLimitIfAbsentFallback")
+    @CircuitBreaker(name = "redisSetCircuit")
+    public boolean initPurchaseLimitIfAbsent(Long productId, int limit) {
+        return redisService.setIfAbsent(LIMIT_KEY_PREFIX + productId, String.valueOf(limit));
+    }
+
+    public boolean initPurchaseLimitIfAbsentFallback(Long productId, int limit, Throwable ex) {
+        log.warn("Redis 구매 제한 초기화 실패 (productId={}, limit={}), 이유={}", productId, limit, ex.toString());
+        return false;
+    }
+
+    /**
+     * 관리자가 바꾼 1인당 구매 제한을 반영한다.
+     * 실패를 숨기면 DB에는 바뀐 값이, 판매에는 옛 값이 쓰인다. 그래서 fallback 없이 예외를 던져 다시 시도하게 한다.
+     */
+    @Retry(name = "redisSetRetry")
+    @CircuitBreaker(name = "redisSetCircuit")
+    public void updatePurchaseLimit(Long productId, int limit) {
+        redisService.setValues(LIMIT_KEY_PREFIX + productId, String.valueOf(limit));
     }
 }

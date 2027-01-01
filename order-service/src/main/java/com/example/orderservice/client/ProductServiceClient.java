@@ -10,8 +10,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
-import java.util.List;
-
 /**
  * product-service HTTP 호출 정의(Feign).
  * 서비스 코드에서 직접 쓰지 말고 {@link ProductServiceAdapter}를 거쳐 호출한다.
@@ -24,7 +22,7 @@ public interface ProductServiceClient {
     ApiResponse<ProductResponse> getProduct(@PathVariable Long productId);
 
     @PostMapping("/internal/products/decrease-stock")
-    ApiResponse<String> decreaseStocks(@RequestBody List<StockDecreaseRequest> requests);
+    ApiResponse<String> decreaseStocks(@RequestBody StockDecreaseRequest request);
 
     @PostMapping("/internal/products/restore-stock")
     ApiResponse<String> restoreStocks(@RequestBody StockRestoreRequest request);

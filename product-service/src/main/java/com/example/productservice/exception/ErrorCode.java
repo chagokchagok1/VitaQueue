@@ -23,6 +23,8 @@ public enum ErrorCode {
     STOCK_DECREASE_NEGATIVE(HttpStatus.BAD_REQUEST, "재고 감소 수량은 음수일 수 없습니다."), // 재고 감소 값이 음수일 때
     STOCK_NOT_ENOUGH(HttpStatus.CONFLICT, "재고가 부족합니다."),
     SALE_NOT_OPEN(HttpStatus.CONFLICT, "아직 판매가 시작되지 않은 상품입니다."), // 선착순 상품의 오픈 시각 전일 때
+    PURCHASE_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "1인당 구매 가능 수량을 넘었습니다."),
+    INVALID_PURCHASE_LIMIT(HttpStatus.BAD_REQUEST, "1인당 구매 제한은 선착순 상품에만 1 이상으로 설정할 수 있습니다."),
     INVALID_START_AT(HttpStatus.BAD_REQUEST, "오픈 시각은 선착순 상품에만, 반드시 입력해야 합니다."),
     INVALID_REQUEST_BODY(HttpStatus.BAD_REQUEST, "요청 본문의 형식이 올바르지 않습니다."),
     LOCK_ACQUISITION_FAILED(HttpStatus.CONFLICT, "잠금 획득에 실패하였습니다."),

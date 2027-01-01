@@ -133,7 +133,7 @@ class OrderCancelConcurrencyTest {
 
         assertThat(success.get()).isEqualTo(1);
         assertThat(rejected.get()).isEqualTo(9);
-        verify(productServiceAdapter, times(1)).restoreStocks(any());
+        verify(productServiceAdapter, times(1)).restoreStocks(argThat(request -> request.userId().equals(USER)));
         assertThat(statusOf(orderId)).isEqualTo(OrderStatus.CANCELLED);
         assertThat(orderProductRepository.findByOrderId(orderId)).extracting(OrderProductEntity::getStatus)
                 .containsOnly(OrderStatus.CANCELLED);

@@ -60,9 +60,7 @@ public class OrderReturnService {
         List<OrderProductEntity> orderProducts = orderProductRepository.findByOrderId(orderId);
         orderProducts.forEach(orderProduct -> orderProduct.updateStatus(OrderStatus.RETURNED));
         orderProductRepository.flush();
-        productServiceAdapter.restoreStocks(new StockRestoreRequest(orderId, orderProducts.stream()
-                .map(orderProduct -> new StockRestoreRequest.Item(orderProduct.getProductId(), orderProduct.getQuantity()))
-                .toList()));
+        productServiceAdapter.restoreStocks(StockRestoreRequest.of(orderId, orderProducts));
     }
 
     private OrderEntity getOrderInfo(Long orderId) {

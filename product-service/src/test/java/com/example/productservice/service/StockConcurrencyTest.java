@@ -53,6 +53,8 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(classes = StockConcurrencyTest.TestConfig.class)
 class StockConcurrencyTest {
 
+    private static final Long USER = 7L;
+
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
@@ -122,7 +124,7 @@ class StockConcurrencyTest {
             futures[i] = CompletableFuture.runAsync(() -> {
                 try {
                     ready.await();
-                    stockService.decreaseStock(productId, 1);
+                    stockService.decreaseStocks(USER, List.of(item(productId, 1)));
                     success.incrementAndGet();
                 } catch (VitaQueueException e) {
                     if (e.getErrorCode() == ErrorCode.STOCK_NOT_ENOUGH) notEnough.incrementAndGet();
@@ -150,7 +152,7 @@ class StockConcurrencyTest {
         when(productStockRepository.findByProductId(2L))
                 .thenReturn(Optional.of(new ProductStockEntity().of(2L, 5)));
 
-        stockService.decreaseStock(2L, 2);
+        stockService.decreaseStocks(USER, List.of(item(2L, 2)));
 
         assertThat(redisTemplate.opsForValue().get("product-Stock:2")).isEqualTo("3");
     }
@@ -160,7 +162,7 @@ class StockConcurrencyTest {
     void decreaseWithoutAnyStockIsNotFound() {
         when(productStockRepository.findByProductId(3L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> stockService.decreaseStock(3L, 1))
+        assertThatThrownBy(() -> stockService.decreaseStocks(USER, List.of(item(3L, 1))))
                 .isInstanceOfSatisfying(VitaQueueException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PRODUCT_STOCK_NOT_FOUND));
     }
@@ -170,8 +172,8 @@ class StockConcurrencyTest {
     void rejectsNonPositiveQuantity() {
         stockCacheClient.initStockIfAbsent(4L, 10);
 
-        assertThatThrownBy(() -> stockService.decreaseStock(4L, -5)).isInstanceOf(VitaQueueException.class);
-        assertThatThrownBy(() -> stockService.restoreStocks(4L, List.of(restore(4L, 0)))).isInstanceOf(VitaQueueException.class);
+        assertThatThrownBy(() -> stockService.decreaseStocks(USER, List.of(item(4L, -5)))).isInstanceOf(VitaQueueException.class);
+        assertThatThrownBy(() -> stockService.restoreStocks(4L, USER, List.of(restore(4L, 0)))).isInstanceOf(VitaQueueException.class);
         assertThat(redisTemplate.opsForValue().get("product-Stock:4")).isEqualTo("10");
     }
 
@@ -179,7 +181,7 @@ class StockConcurrencyTest {
     @DisplayName("초기 적재(SET NX)는 이미 차감된 재고를 덮어쓰지 않는다")
     void initDoesNotOverwrite() {
         stockCacheClient.initStockIfAbsent(5L, 10);
-        stockService.decreaseStock(5L, 3);
+        stockService.decreaseStocks(USER, List.of(item(5L, 3)));
 
         boolean written = stockCacheClient.initStockIfAbsent(5L, 10);
 
@@ -215,7 +217,7 @@ class StockConcurrencyTest {
             futures[i] = CompletableFuture.runAsync(() -> {
                 try {
                     ready.await();
-                    stockService.decreaseStocks(List.of(item(10L, 1), item(11L, 1)));
+                    stockService.decreaseStocks(USER, List.of(item(10L, 1), item(11L, 1)));
                     success.incrementAndGet();
                 } catch (VitaQueueException e) {
                     if (e.getErrorCode() == ErrorCode.STOCK_NOT_ENOUGH) notEnough.incrementAndGet();
@@ -251,7 +253,7 @@ class StockConcurrencyTest {
         when(productStockRepository.findByProductId(11L))
                 .thenReturn(Optional.of(new ProductStockEntity().of(11L, 5)));
 
-        stockService.decreaseStocks(List.of(item(10L, 2), item(11L, 2)));
+        stockService.decreaseStocks(USER, List.of(item(10L, 2), item(11L, 2)));
 
         assertThat(stockOf(10L)).isEqualTo("8");
         assertThat(stockOf(11L)).isEqualTo("3");
@@ -282,23 +284,24 @@ class StockConcurrencyTest {
     }
 
     @Test
-    @DisplayName("단일 상품 차감도 오픈 전에는 거절하고, 오픈 후에는 차감한다")
+    @DisplayName("오픈 전에는 거절하고, 오픈 후에는 차감한다")
     void decrease_followsOpenTime() {
         stockCacheClient.initStockIfAbsent(12L, 10);
+        when(productStockRepository.findByProductId(12L)).thenReturn(Optional.of(new ProductStockEntity().of(12L, 10)));
         doReturn(List.of(product(12L, true, Instant.now().plusSeconds(60)))).when(productRepository).findAllById(any());
-        assertThatThrownBy(() -> stockService.decreaseStock(12L, 1))
+        assertThatThrownBy(() -> stockService.decreaseStocks(USER, List.of(item(12L, 1))))
                 .isInstanceOfSatisfying(VitaQueueException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SALE_NOT_OPEN));
         assertThat(stockOf(12L)).isEqualTo("10");
 
         doReturn(List.of(product(12L, true, Instant.now().minusSeconds(1)))).when(productRepository).findAllById(any());
-        stockService.decreaseStock(12L, 1);
+        stockService.decreaseStocks(USER, List.of(item(12L, 1)));
         assertThat(stockOf(12L)).isEqualTo("9");
 
-        // 한 번 열린 것을 확인한 상품은 다시 조회하지 않는다 (거절 1번 + 첫 성공 1번)
-        stockService.decreaseStock(12L, 1);
+        // 한 번 열린 것을 확인한 상품은 다시 조회하지 않는다 (거절 1번 + 첫 성공 1번 + 구매 제한 적재 1번)
+        stockService.decreaseStocks(USER, List.of(item(12L, 1)));
         assertThat(stockOf(12L)).isEqualTo("8");
-        verify(productRepository, times(2)).findAllById(any());
+        verify(productRepository, times(3)).findAllById(any());
     }
 
     @Test
@@ -311,7 +314,7 @@ class StockConcurrencyTest {
         CompletableFuture<?>[] futures = new CompletableFuture[50];
         for (int i = 0; i < futures.length; i++) {
             futures[i] = CompletableFuture.runAsync(
-                    () -> stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 2))), pool);
+                    () -> stockService.restoreStocks(1L, USER, List.of(restore(10L, 1), restore(11L, 2))), pool);
         }
         CompletableFuture.allOf(futures).join();
         pool.shutdown();
@@ -319,7 +322,7 @@ class StockConcurrencyTest {
         assertThat(stockOf(10L)).isEqualTo("1");
         assertThat(stockOf(11L)).isEqualTo("2");
 
-        stockService.restoreStocks(2L, List.of(restore(10L, 1)));   // 다른 주문은 따로 복구된다
+        stockService.restoreStocks(2L, USER, List.of(restore(10L, 1)));   // 다른 주문은 따로 복구된다
         assertThat(stockOf(10L)).isEqualTo("2");
     }
 
@@ -330,16 +333,106 @@ class StockConcurrencyTest {
         when(productStockRepository.findByProductId(11L)).thenReturn(Optional.empty());
 
         for (int i = 0; i < 3; i++) {
-            assertThatThrownBy(() -> stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1))))
+            assertThatThrownBy(() -> stockService.restoreStocks(1L, USER, List.of(restore(10L, 1), restore(11L, 1))))
                     .isInstanceOf(VitaQueueException.class);
         }
         assertThat(stockOf(10L)).isEqualTo("9");
 
         stockCacheClient.initStockIfAbsent(11L, 9);
-        stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1)));
-        stockService.restoreStocks(1L, List.of(restore(10L, 1), restore(11L, 1)));
+        stockService.restoreStocks(1L, USER, List.of(restore(10L, 1), restore(11L, 1)));
+        stockService.restoreStocks(1L, USER, List.of(restore(10L, 1), restore(11L, 1)));
         assertThat(stockOf(10L)).isEqualTo("10");
         assertThat(stockOf(11L)).isEqualTo("10");
+    }
+
+    @Test
+    @DisplayName("1인당 1개 상품에 한 사람이 동시에 50번 요청해도 1개만 사고, 다른 사람은 살 수 있다")
+    void limit_sameUserConcurrently_buysOnlyOne() {
+        givenLimited(30L, 10, 1);
+
+        ExecutorService pool = Executors.newFixedThreadPool(50);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger exceeded = new AtomicInteger();
+        CompletableFuture<?>[] futures = new CompletableFuture[50];
+        for (int i = 0; i < futures.length; i++) {
+            futures[i] = CompletableFuture.runAsync(() -> {
+                try {
+                    stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+                    success.incrementAndGet();
+                } catch (VitaQueueException e) {
+                    if (e.getErrorCode() == ErrorCode.PURCHASE_LIMIT_EXCEEDED) exceeded.incrementAndGet();
+                }
+            }, pool);
+        }
+        CompletableFuture.allOf(futures).join();
+        pool.shutdown();
+
+        assertThat(success.get()).isEqualTo(1);
+        assertThat(exceeded.get()).isEqualTo(49);
+        stockService.decreaseStocks(8L, List.of(item(30L, 1)));
+        assertThat(stockOf(30L)).isEqualTo("8");
+    }
+
+    @Test
+    @DisplayName("한 번에 제한보다 많이 담거나 같은 상품을 나눠 담아도 거절하고, 함께 담은 상품도 차감하지 않는다")
+    void limit_exceededInOneOrder_changesNothing() {
+        givenLimited(30L, 10, 1);
+        givenLimited(31L, 10, 0);   // 제한 없는 일반 상품
+
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(30L, 2));
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(30L, 1), item(30L, 1));
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(31L, 1), item(30L, 2));
+
+        assertThat(stockOf(30L)).isEqualTo("10");
+        assertThat(stockOf(31L)).isEqualTo("10");
+        stockService.decreaseStocks(USER, List.of(item(31L, 10)));
+        assertThat(stockOf(31L)).isEqualTo("0");
+    }
+
+    @Test
+    @DisplayName("취소하면 산 만큼만 다시 살 수 있다. 같은 복구 요청이 또 와도 산 수량은 한 번만 줄어든다")
+    void limit_restoredOnce() {
+        givenLimited(30L, 10, 2);
+        stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+        stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+
+        stockService.restoreStocks(1L, USER, List.of(restore(30L, 1)));
+        stockService.restoreStocks(1L, USER, List.of(restore(30L, 1)));
+
+        stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(30L, 1));
+        assertThat(stockOf(30L)).isEqualTo("8");
+    }
+
+    @Test
+    @DisplayName("판매 중에 제한을 바꾸면 다음 주문부터 적용되고, 늦게 온 초기 적재가 바꾼 값을 덮어쓰지 않는다")
+    void limit_changedDuringSale() {
+        givenLimited(30L, 10, 1);
+        stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+
+        stockCacheClient.updatePurchaseLimit(30L, 2);
+        stockCacheClient.initPurchaseLimitIfAbsent(30L, 1);
+        stockService.decreaseStocks(USER, List.of(item(30L, 1)));
+
+        stockCacheClient.updatePurchaseLimit(30L, 1);
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(30L, 1));
+        assertThat(stockOf(30L)).isEqualTo("8");
+    }
+
+    @Test
+    @DisplayName("제한 키가 없으면 DB 값으로 채운다. 값이 없는 예전 선착순 상품은 1개로 본다")
+    void limit_loadedFromDbWhenKeyMissing() {
+        stockCacheClient.initStockIfAbsent(32L, 10);
+        ProductEntity old = ProductEntity.builder().id(32L).isFlashSale(true).startAt(Instant.EPOCH).build();
+        doReturn(List.of(old)).when(productRepository).findAllById(any());
+
+        stockService.decreaseStocks(USER, List.of(item(32L, 1)));
+        assertRejected(ErrorCode.PURCHASE_LIMIT_EXCEEDED, item(32L, 1));
+    }
+
+    private void givenLimited(Long productId, int stock, int limit) {
+        stockCacheClient.initStockIfAbsent(productId, stock);
+        stockCacheClient.initPurchaseLimitIfAbsent(productId, limit);
     }
 
     private static StockRestoreRequest.Item restore(Long productId, Integer quantity) {
@@ -347,17 +440,17 @@ class StockConcurrencyTest {
     }
 
     private static ProductEntity product(Long id, boolean flashSale, Instant startAt) {
-        return ProductEntity.builder().id(id).isFlashSale(flashSale).startAt(startAt).build();
+        return ProductEntity.builder().id(id).isFlashSale(flashSale).startAt(startAt).purchaseLimit(flashSale ? 10 : null).build();
     }
 
-    private void assertRejected(ErrorCode expected, StockDecreaseRequest... items) {
-        assertThatThrownBy(() -> stockService.decreaseStocks(List.of(items)))
+    private void assertRejected(ErrorCode expected, StockDecreaseRequest.Item... items) {
+        assertThatThrownBy(() -> stockService.decreaseStocks(USER, List.of(items)))
                 .isInstanceOfSatisfying(VitaQueueException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(expected));
     }
 
-    private static StockDecreaseRequest item(Long productId, Integer quantity) {
-        return new StockDecreaseRequest(productId, quantity);
+    private static StockDecreaseRequest.Item item(Long productId, Integer quantity) {
+        return new StockDecreaseRequest.Item(productId, quantity);
     }
 
     private String stockOf(Long productId) {

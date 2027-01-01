@@ -57,7 +57,7 @@ public class OrderCreateService {
         // 재고 차감은 이 트랜잭션이 롤백돼도 되돌아가지 않는다. 차감 뒤에 실패할 작업이 남지 않도록
         // 밀려 있는 SQL(총액 UPDATE)을 먼저 실행하고, 차감은 마지막에 한 번만 호출한다
         orderRepository.flush();
-        productServiceAdapter.decreaseStocks(toStockRequests(orderSaveRequestList));
+        productServiceAdapter.decreaseStocks(toStockRequest(userId, orderSaveRequestList));
         return new OrderCreateResponse(savedOrder.getId(), savedOrder.paymentDeadline(paymentTimeout));
     }
 
@@ -117,10 +117,10 @@ public class OrderCreateService {
                 .build();
     }
 
-    private List<StockDecreaseRequest> toStockRequests(List<OrderRequest> orderRequests) {
-        return orderRequests.stream()
-                .map(request -> new StockDecreaseRequest(request.getProductId(), request.getQuantity()))
-                .toList();
+    private StockDecreaseRequest toStockRequest(Long userId, List<OrderRequest> orderRequests) {
+        return new StockDecreaseRequest(userId, orderRequests.stream()
+                .map(request -> new StockDecreaseRequest.Item(request.getProductId(), request.getQuantity()))
+                .toList());
     }
 
     private void updateTotalPrice(OrderEntity order, List<OrderProductEntity> orderProducts) {

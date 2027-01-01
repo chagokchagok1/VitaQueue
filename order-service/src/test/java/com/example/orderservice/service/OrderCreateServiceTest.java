@@ -57,7 +57,7 @@ class OrderCreateServiceTest {
         inOrder.verify(orderProductRepository).saveAll(any());
         inOrder.verify(orderRepository).flush();
         inOrder.verify(productServiceAdapter).decreaseStocks(
-                List.of(new StockDecreaseRequest(1L, 1), new StockDecreaseRequest(2L, 3)));
+                new StockDecreaseRequest(7L, List.of(new StockDecreaseRequest.Item(1L, 1), new StockDecreaseRequest.Item(2L, 3))));
         inOrder.verifyNoMoreInteractions();
     }
 

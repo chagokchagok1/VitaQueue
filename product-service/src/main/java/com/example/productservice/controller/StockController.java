@@ -8,8 +8,6 @@ import com.example.productservice.service.StockService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-
 /**
  * 재고 API.
  *
@@ -38,23 +36,17 @@ public class StockController {
         stockService.saveProductStock(stockRequest);
     }
 
-    /** 한 주문의 상품 전체를 한 번에 차감한다. 하나라도 부족하면 아무것도 차감하지 않는다. */
+    /** 한 주문의 상품 전체를 한 번에 차감한다. 하나라도 부족하거나 구매 제한을 넘으면 아무것도 차감하지 않는다. */
     @PostMapping("/internal/products/decrease-stock")
-    public ApiResponse<String> decreaseStocks(@RequestBody List<StockDecreaseRequest> requests) {
-        stockService.decreaseStocks(requests);
-        return ApiResponse.success("재고가 감소되었습니다.");
-    }
-
-    @PostMapping("/internal/products/{productId}/decrease-stock")
-    public ApiResponse<String> decreaseStock(@PathVariable Long productId, @RequestParam Integer quantity) {
-        stockService.decreaseStock(productId, quantity);
+    public ApiResponse<String> decreaseStocks(@RequestBody StockDecreaseRequest request) {
+        stockService.decreaseStocks(request.userId(), request.items());
         return ApiResponse.success("재고가 감소되었습니다.");
     }
 
     /** 한 주문의 재고를 복구한다. 같은 주문으로 여러 번 호출해도 한 번만 복구된다. */
     @PostMapping("/internal/products/restore-stock")
     public ApiResponse<String> restoreStocks(@RequestBody StockRestoreRequest request) {
-        stockService.restoreStocks(request.orderId(), request.items());
+        stockService.restoreStocks(request.orderId(), request.userId(), request.items());
         return ApiResponse.success("재고가 복구되었습니다.");
     }
 
