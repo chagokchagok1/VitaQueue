@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 
 @Getter
@@ -67,6 +68,11 @@ public class OrderEntity {
 
     public void updateTotalPrice(BigDecimal totalPrice) {
         this.totalPrice = totalPrice;
+    }
+
+    /** 결제 기한. 사용자에게 안내하는 값과 결제할 때 검사하는 값이 같도록 여기서만 계산한다 */
+    public Instant paymentDeadline(Duration paymentTimeout) {
+        return registeredAt.toInstant().plus(paymentTimeout);
     }
 
     public void updateStatus(OrderStatus status) {

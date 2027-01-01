@@ -72,7 +72,7 @@ public class PaymentService {
         if (orderRepository.changeStatus(order.getId(), List.of(from), to, Timestamp.from(Instant.now())) == 0) {
             throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
         }
-        if (Instant.now().isAfter(order.getRegisteredAt().toInstant().plus(paymentTimeout))) {
+        if (Instant.now().isAfter(order.paymentDeadline(paymentTimeout))) {
             throw new VitaQueueException(ErrorCode.PAYMENT_EXPIRED);
         }
     }

@@ -3,15 +3,18 @@ package com.example.orderservice.service;
 import com.example.orderservice.client.ProductServiceAdapter;
 import com.example.orderservice.dto.request.OrderRequest;
 import com.example.orderservice.dto.request.StockDecreaseRequest;
+import com.example.orderservice.dto.response.OrderCreateResponse;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
 import com.example.orderservice.jpa.*;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -22,18 +25,21 @@ public class OrderCreateService {
     private final OrderRepository orderRepository;
     private final OrderProductRepository orderProductRepository;
     private final ProductServiceAdapter productServiceAdapter;
+    private final Duration paymentTimeout;
 
     public OrderCreateService(OrderRepository orderRepository,
                               OrderProductRepository orderProductRepository,
-                              ProductServiceAdapter productServiceAdapter) {
+                              ProductServiceAdapter productServiceAdapter,
+                               @Value("${order.payment-timeout}") Duration paymentTimeout) {
         this.orderRepository = orderRepository;
         this.orderProductRepository = orderProductRepository;
         this.productServiceAdapter = productServiceAdapter;
+        this.paymentTimeout = paymentTimeout;
     }
 
     // 주문 생성
     @Transactional
-    public Long saveOrder(List<OrderRequest> orderSaveRequestList, Long userId) {
+    public OrderCreateResponse saveOrder(List<OrderRequest> orderSaveRequestList, Long userId) {
 
         validateOrderRequest(orderSaveRequestList);
 
@@ -52,7 +58,7 @@ public class OrderCreateService {
         // 밀려 있는 SQL(총액 UPDATE)을 먼저 실행하고, 차감은 마지막에 한 번만 호출한다
         orderRepository.flush();
         productServiceAdapter.decreaseStocks(toStockRequests(orderSaveRequestList));
-        return savedOrder.getId();
+        return new OrderCreateResponse(savedOrder.getId(), savedOrder.paymentDeadline(paymentTimeout));
     }
 
     private void validateOrderRequest(List<OrderRequest> orderRequests) {
