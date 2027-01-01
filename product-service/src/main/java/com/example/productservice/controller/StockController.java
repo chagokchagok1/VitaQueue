@@ -2,6 +2,7 @@ package com.example.productservice.controller;
 
 import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.dto.request.StockRequest;
+import com.example.productservice.dto.request.StockRestoreRequest;
 import com.example.productservice.dto.response.ApiResponse;
 import com.example.productservice.service.StockService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,9 +51,10 @@ public class StockController {
         return ApiResponse.success("재고가 감소되었습니다.");
     }
 
-    @PostMapping("/internal/products/{productId}/increase-stock")
-    public ApiResponse<String> increaseStock(@PathVariable Long productId, @RequestParam Integer quantity) {
-        stockService.increaseStock(productId, quantity);
+    /** 한 주문의 재고를 복구한다. 같은 주문으로 여러 번 호출해도 한 번만 복구된다. */
+    @PostMapping("/internal/products/restore-stock")
+    public ApiResponse<String> restoreStocks(@RequestBody StockRestoreRequest request) {
+        stockService.restoreStocks(request.orderId(), request.items());
         return ApiResponse.success("재고가 복구되었습니다.");
     }
 

@@ -23,7 +23,7 @@ public class StockScriptConfig {
     }
 
     @Bean
-    public RedisScript<Long> stockIncreaseScript() {
-        return RedisScript.of(new ClassPathResource("scripts/stock-increase.lua"), Long.class);
+    public RedisScript<Long> stockRestoreScript() {
+        return RedisScript.of(new ClassPathResource("scripts/stock-restore.lua"), Long.class);
     }
 }

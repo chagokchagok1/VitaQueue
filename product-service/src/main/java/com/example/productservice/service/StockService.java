@@ -3,6 +3,7 @@ package com.example.productservice.service;
 import com.example.productservice.cache.StockCacheClient;
 import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.dto.request.StockRequest;
+import com.example.productservice.dto.request.StockRestoreRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
 import com.example.productservice.jpa.ProductEntity;
@@ -15,12 +16,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Service
@@ -36,6 +40,12 @@ public class StockService {
     // Lua 스크립트 반환 코드 (resources/scripts/stock-*.lua)
     private static final long NOT_ENOUGH = -1L;
     private static final long KEY_NOT_FOUND = -2L;
+    private static final long ALREADY_RESTORED = 1L;
+
+    // DB 반영 작업이 product-Stock:*를 모두 상품 재고로 읽으므로 복구 기록은 다른 접두사를 쓴다
+    private static final String RESTORE_RECORD_PREFIX = "stock-restored:";
+    // 같은 복구 요청이 다시 올 수 있는 기간보다 길어야 한다. 먼저 지워지면 중복 복구된다
+    private static final Duration RESTORE_RECORD_TTL = Duration.ofDays(35);
 
     // 오픈이 확인된 상품. 한 번 열린 상품은 다시 닫히지 않으므로 다음 차감부터 DB 조회를 건너뛴다.
     // 오픈 시각을 수정하는 기능을 만든다면 이미 열린 상품의 수정은 막아야 한다
@@ -43,7 +53,7 @@ public class StockService {
 
     private final RedisScript<Long> stockDecreaseScript;
     private final RedisScript<Long> stockDecreaseAllScript;
-    private final RedisScript<Long> stockIncreaseScript;
+    private final RedisScript<Long> stockRestoreScript;
 
     public StockService(ProductRepository productRepository,
                         ProductStockRepository productStockRepository,
@@ -51,10 +61,10 @@ public class StockService {
                         StockCacheClient stockCacheClient,
                         RedisScript<Long> stockDecreaseScript,
                         RedisScript<Long> stockDecreaseAllScript,
-                        RedisScript<Long> stockIncreaseScript) {
+                        RedisScript<Long> stockRestoreScript) {
         this.stockDecreaseScript = stockDecreaseScript;
         this.stockDecreaseAllScript = stockDecreaseAllScript;
-        this.stockIncreaseScript = stockIncreaseScript;
+        this.stockRestoreScript = stockRestoreScript;
         this.productRepository = productRepository;
         this.productStockRepository = productStockRepository;
         this.redisService = redisService;
@@ -153,30 +163,58 @@ public class StockService {
         }
     }
 
-    /** 재고 복구 (주문 취소·반품). */
-    public void increaseStock(Long productId, Integer quantity) {
-        if (quantity == null || quantity <= 0) {
-            throw new VitaQueueException(ErrorCode.STOCK_INCREASE_NEGATIVE, "재고 복구 수량은 1 이상이어야 합니다.");
+    /**
+     * 한 주문의 재고 복구 (주문 취소·반품). 같은 주문으로 몇 번을 요청해도 한 번만 복구된다.
+     *
+     * 복구한 뒤 응답이 유실되거나 주문 DB가 롤백되면 같은 요청이 다시 온다. 주문 DB에는 복구했다는 흔적이 없으므로
+     * 재고가 있는 Redis에 주문별 복구 기록을 남기고, 확인·복구·기록을 Lua 하나로 처리한다.
+     * 재고 키가 없는 상품이 있으면 아무 상품도 복구하지 않아, 일부만 복구된 상태가 생기지 않는다.
+     */
+    public void restoreStocks(Long orderId, List<StockRestoreRequest.Item> items) {
+        Map<Long, Integer> quantities = new TreeMap<>();
+        for (StockRestoreRequest.Item item : items) {
+            if (item.quantity() == null || item.quantity() <= 0) {
+                throw new VitaQueueException(ErrorCode.STOCK_INCREASE_NEGATIVE, "재고 복구 수량은 1 이상이어야 합니다.");
+            }
+            quantities.merge(item.productId(), item.quantity(), Math::addExact);
         }
-        long result = runStockScript(stockIncreaseScript, Map.of(productId, quantity));
+        if (quantities.isEmpty()) return;
+
+        long result = runWithStockLoad(quantities.keySet(), () -> {
+            List<String> keys = new ArrayList<>(stockKeys(quantities));
+            keys.add(RESTORE_RECORD_PREFIX + orderId);
+            List<String> args = new ArrayList<>(List.of(quantityArgs(quantities)));
+            args.add(String.valueOf(RESTORE_RECORD_TTL.toSeconds()));
+            return redisService.executeScript(stockRestoreScript, keys, args.toArray(String[]::new));
+        });
         if (result == KEY_NOT_FOUND) {
             throw new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND, "현재 재고 정보가 없습니다.");
         }
+        if (result == ALREADY_RESTORED) log.info("이미 재고를 복구한 주문이라 건너뜀: orderId={}", orderId);
     }
 
     private long runStockScript(RedisScript<Long> script, Map<Long, Integer> quantities) {
-        List<String> keys = quantities.keySet().stream().map(id -> STOCK_DATA_PREFIX + id).toList();
-        String[] args = quantities.values().stream().map(String::valueOf).toArray(String[]::new);
-        Long result = redisService.executeScript(script, keys, args);
+        return runWithStockLoad(quantities.keySet(),
+                () -> redisService.executeScript(script, stockKeys(quantities), quantityArgs(quantities)));
+    }
+
+    /** 재고 키가 없으면 DB 값으로 채우고(SET NX) 한 번만 다시 실행한다. DB에도 재고가 없으면 PRODUCT_STOCK_NOT_FOUND */
+    private long runWithStockLoad(Set<Long> productIds, Supplier<Long> script) {
+        Long result = script.get();
         if (result != null && result == KEY_NOT_FOUND) {
-            // 키가 없을 때만 DB 값으로 채우고(SET NX) 재시도. DB에 재고가 없으면 여기서 PRODUCT_STOCK_NOT_FOUND
-            quantities.keySet().forEach(this::getProductStockByProductId);
-            result = redisService.executeScript(script, keys, args);
+            productIds.forEach(this::getProductStockByProductId);
+            result = script.get();
         }
         return result == null ? KEY_NOT_FOUND : result;
     }
 
+    private static List<String> stockKeys(Map<Long, Integer> quantities) {
+        return quantities.keySet().stream().map(id -> STOCK_DATA_PREFIX + id).toList();
+    }
 
+    private static String[] quantityArgs(Map<Long, Integer> quantities) {
+        return quantities.values().stream().map(String::valueOf).toArray(String[]::new);
+    }
 
     // Redis 데이터를 주기적으로 DB에 반영
     // 비동기 통신 오류시 fallback용도로만 활용할 것
