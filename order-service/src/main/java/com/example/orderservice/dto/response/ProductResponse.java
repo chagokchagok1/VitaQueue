@@ -17,6 +17,6 @@ public class ProductResponse {
     private BigDecimal price;
     private String descript;
     private Integer stock;
-
+    private Boolean saleOpen;   // 지금 살 수 있는지. 응답에 없으면 null
 
 }

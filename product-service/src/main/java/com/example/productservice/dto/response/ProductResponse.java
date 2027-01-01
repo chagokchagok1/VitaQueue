@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 @Getter
 @NoArgsConstructor
@@ -19,6 +20,8 @@ public class ProductResponse {
     private String descript;
     private Integer stock;
     private boolean isFlashSale;
+    private Instant startAt;    // 선착순 상품의 오픈 시각 (일반 상품은 null)
+    private boolean saleOpen;   // 지금 살 수 있는지
 
     public static ProductResponse fromEntity(ProductEntity product){
         ProductResponse response = new ProductResponse();
@@ -28,6 +31,8 @@ public class ProductResponse {
         response.price = product.getPrice();
         response.descript = product.getDescript();
         response.isFlashSale = product.isFlashSale();
+        response.startAt = product.getStartAt();
+        response.saleOpen = product.isOpenAt(Instant.now());
         return response;
     }
 
@@ -39,7 +44,9 @@ public class ProductResponse {
                 product.getPrice(),
                 product.getDescript(),
                 stock,
-                product.isFlashSale()
+                product.isFlashSale(),
+                product.getStartAt(),
+                product.isOpenAt(Instant.now())
         );
     }
 }

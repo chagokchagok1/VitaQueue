@@ -55,6 +55,7 @@ export function setup() {
   const name = `flash-sale-${Date.now()}`;
   const created = http.post(`${BASE_URL}/product-service/products/post`, JSON.stringify({
     name, price: 10000, descript: '부하 테스트 상품', category: 'test', stock: STOCK, isFlashSale: true,
+    startAt: new Date(Date.now() - 60000).toISOString(),   // 이미 오픈한 상품
   }), auth(1, 'ROLE_ADMIN'));
   if (created.status !== 200) fail(`상품 등록 실패: ${created.status} ${created.body}`);
   const list = http.get(`${BASE_URL}/product-service/products?cursorId=0&size=1&event=true`).json('result');

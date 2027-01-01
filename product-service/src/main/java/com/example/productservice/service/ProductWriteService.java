@@ -36,6 +36,7 @@ public class ProductWriteService {
     public void setProduct(ProductRequest request, Long userId, String role) {
         // 유저 권한 확인
         validateAdminRole(role);
+        validateStartAt(request);
         // 관리자 권한이면 상품 저장
         ProductEntity productEntity = productRepository.save(new ProductEntity().of(request, userId));
         // 재고 정보 저장
@@ -63,6 +64,13 @@ public class ProductWriteService {
         if (request.getName() != null) productEntity.setName(request.getName());
         if (request.getPrice() != null) productEntity.setPrice(request.getPrice());
         if (request.getDescript() != null) productEntity.setDescript(request.getDescript());
+    }
+
+    // 빠뜨리거나 잘못 넣은 오픈 시각을 조용히 무시하면 판매자는 예약된 줄 알게 되므로 등록을 거절한다
+    private static void validateStartAt(ProductRequest request) {
+        if (request.isFlashSale() != (request.getStartAt() != null)) {
+            throw new VitaQueueException(ErrorCode.INVALID_START_AT);
+        }
     }
 
     // 관리자 권한 확인
