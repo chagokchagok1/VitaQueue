@@ -51,6 +51,10 @@ management:
       export:
         step: 5s
 
+order:
+  payment-timeout: ${ORDER_PAYMENT_TIMEOUT:5m}   # 주문 후 이 시간 안에 결제하지 않으면 만료되어 재고를 돌려놓는다
+  expire-interval: PT10S                         # 만료 대상을 찾는 주기 (@Scheduled가 읽으므로 ISO-8601 형식)
+
 errorful:
   enabled: ${ERRORFUL_ENABLED:false}   # 장애 연출 비교 실험 엔드포인트(/errorful-test) 활성화 여부
 

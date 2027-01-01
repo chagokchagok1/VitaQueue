@@ -2,6 +2,8 @@ package com.example.orderservice.jpa;
 
 import lombok.Getter;
 
+import java.util.List;
+
 @Getter
 public enum OrderStatus {
 
@@ -16,6 +18,9 @@ public enum OrderStatus {
     PAYMENT_ENTERED("결제 진입"),
     PAYMENT_SUCCESS("결제 완료"),
     PAYMENT_FAILED("결제 실패");
+
+    /** 결제 전 상태. 결제 기한이 지나면 만료 대상이다 */
+    public static final List<OrderStatus> UNPAID = List.of(CREATED, PAYMENT_ENTERED);
 
     private String value;
 

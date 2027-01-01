@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 @Slf4j
 @Component
 @Configuration
@@ -34,7 +35,7 @@ public class OrderStatusScheduler {
     // 조회한 뒤 사용자가 취소했을 수 있으므로, 저장할 때 상태를 다시 확인하며 한 건씩 바꾼다
     private void changeStatuses(OrderStatus from, OrderStatus to, Timestamp registeredBefore, Timestamp now) {
         orderRepository.findAllByStatusAndRegisteredAtBefore(from, registeredBefore)
-                .forEach(order -> orderRepository.changeStatus(order.getId(), from, to, now));
+                .forEach(order -> orderRepository.changeStatus(order.getId(), List.of(from), to, now));
         orderProductRepository.findAllByStatusAndRegisteredAtBefore(from, registeredBefore)
                 .forEach(orderProduct -> orderProductRepository.changeStatus(orderProduct.getId(), from, to, now));
     }

@@ -11,7 +11,8 @@ import java.time.Instant;
 
 @Getter
 @Entity
-@Table(name = "orders")
+// 결제 기한이 지난 주문을 주기적으로 찾을 때 전체 주문을 훑지 않게 한다
+@Table(name = "orders", indexes = @Index(name = "idx_orders_status_registered_at", columnList = "status, registered_at"))
 @NoArgsConstructor
 public class OrderEntity {
 

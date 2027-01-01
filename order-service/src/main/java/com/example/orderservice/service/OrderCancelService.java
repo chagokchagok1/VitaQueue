@@ -17,6 +17,9 @@ import java.util.List;
 @Slf4j
 public class OrderCancelService {
 
+    private static final List<OrderStatus> CANCELLABLE =
+            List.of(OrderStatus.CREATED, OrderStatus.PAYMENT_ENTERED, OrderStatus.PAYMENT_SUCCESS);
+
     private final OrderRepository orderRepository;
     private final OrderProductRepository orderProductRepository;
     private final ProductServiceAdapter productServiceAdapter;
@@ -39,10 +42,23 @@ public class OrderCancelService {
             throw new VitaQueueException(ErrorCode.INVALID_PERMISSION, "해당 주문에 대한 권한이 없습니다.");
         }
 
-        // 결제 완료일 때만 취소로 바꾼다. 먼저 읽은 상태로 판단하면 동시에 온 취소가 둘 다 통과한다
-        int changed = orderRepository.changeStatus(orderId, OrderStatus.PAYMENT_SUCCESS, OrderStatus.CANCELLED, Timestamp.from(Instant.now()));
-        if (changed == 0) {
+        if (!cancelAndRestore(orderId, CANCELLABLE)) {
             throw new VitaQueueException(ErrorCode.ORDER_CANCELLATION_NOT_ALLOWED, "배송 중 이전에만 주문을 취소할 수 있습니다.");
+        }
+    }
+
+    /**
+     * 결제하지 않은 주문을 취소하고 재고를 돌려놓는다. 그사이 결제되었거나 이미 취소된 주문이면 아무것도 하지 않고 false를 돌려준다.
+     */
+    @Transactional
+    public boolean expireOrder(Long orderId) {
+        return cancelAndRestore(orderId, OrderStatus.UNPAID);
+    }
+
+    private boolean cancelAndRestore(Long orderId, List<OrderStatus> from) {
+        // from일 때만 취소로 바꾼다. 먼저 읽은 상태로 판단하면 동시에 온 취소나 결제가 함께 통과한다
+        if (orderRepository.changeStatus(orderId, from, OrderStatus.CANCELLED, Timestamp.from(Instant.now())) == 0) {
+            return false;
         }
 
         // 상품 상태 변경까지 DB에 먼저 반영하고, 되돌릴 수 없는 재고 복구는 마지막에 한 번만 요청한다
@@ -52,6 +68,7 @@ public class OrderCancelService {
         productServiceAdapter.restoreStocks(new StockRestoreRequest(orderId, orderProducts.stream()
                 .map(orderProduct -> new StockRestoreRequest.Item(orderProduct.getProductId(), orderProduct.getQuantity()))
                 .toList()));
+        return true;
     }
 
     // 주문 조회

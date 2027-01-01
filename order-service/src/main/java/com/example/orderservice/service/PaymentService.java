@@ -6,8 +6,14 @@ import com.example.orderservice.jpa.OrderEntity;
 import com.example.orderservice.jpa.OrderRepository;
 import com.example.orderservice.jpa.OrderStatus;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 
 /**
  * 결제 진입·결제 시도.
@@ -17,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Retry로 다시 시도하면 안 된다(재시도하면 실패율 20%가 0.8%로 바뀌어 시나리오가 깨진다).
  * 그래서 이 클래스에는 Resilience4j를 적용하지 않는다.
  *
- * 실패 시 재고 회수·상태 처리는 주문 흐름 개선(PR 4)에서 다룬다.
+ * 결제에 실패해도 결제 기한 안에는 다시 결제할 수 있다. 기한이 지난 주문의 재고는 UnpaidOrderScheduler가 회수한다.
  */
 @Service
 @Slf4j
@@ -26,23 +32,23 @@ public class PaymentService {
     private static final double SIMULATED_FAILURE_RATE = 0.2;
 
     private final OrderRepository orderRepository;
+    private final Duration paymentTimeout;
 
-    public PaymentService(OrderRepository orderRepository) {
+    public PaymentService(OrderRepository orderRepository,
+                          @Value("${order.payment-timeout}") Duration paymentTimeout) {
         this.orderRepository = orderRepository;
+        this.paymentTimeout = paymentTimeout;
     }
 
     // 1) 결제 진입
     @Transactional
     public String enterPayment(Long orderId, Long userId) {
         OrderEntity order = getOwnedOrder(orderId, userId);
-        if (order.getStatus() != OrderStatus.CREATED) {
-            throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
-        }
+        changeStatusBeforeDeadline(order, OrderStatus.CREATED, OrderStatus.PAYMENT_ENTERED);
         // 외부 API 호출 시뮬레이션
         if (simulateFailure()) {
             throw new VitaQueueException(ErrorCode.PAYMENT_FAILED, "결제 진입 시뮬레이션 실패");
         }
-        order.updateStatus(OrderStatus.PAYMENT_ENTERED);
         return "checkoutUrl-for-" + orderId;
     }
 
@@ -50,18 +56,29 @@ public class PaymentService {
     @Transactional
     public String processPayment(Long orderId, Long userId) {
         OrderEntity order = getOwnedOrder(orderId, userId);
-        if (order.getStatus() != OrderStatus.PAYMENT_ENTERED) {
-            throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
-        }
+        changeStatusBeforeDeadline(order, OrderStatus.PAYMENT_ENTERED, OrderStatus.PAYMENT_SUCCESS);
         // 고객 사정에 의한 결제 실패 시뮬레이션 (실제 PG 승인 로직이 들어갈 위치)
         if (simulateFailure()) {
             throw new VitaQueueException(ErrorCode.PAYMENT_FAILED, "결제 시도 시뮬레이션 실패");
         }
-        order.updateStatus(OrderStatus.PAYMENT_SUCCESS);
         return "결제가 완료되었습니다.";
     }
 
-    private boolean simulateFailure() {
+    /**
+     * 결제보다 상태를 먼저 바꿔 주문 행을 잠근다. 결제하는 동안 만료·취소는 기다리고, 결제가 실패하면 롤백되어 원래 상태로 돌아간다.
+     * 기한은 잠금을 얻은 뒤에 확인한다. 먼저 확인하면 만료 처리를 기다리는 동안 기한이 지나도 통과한다.
+     */
+    private void changeStatusBeforeDeadline(OrderEntity order, OrderStatus from, OrderStatus to) {
+        if (orderRepository.changeStatus(order.getId(), List.of(from), to, Timestamp.from(Instant.now())) == 0) {
+            throw new VitaQueueException(ErrorCode.INVALID_ORDER_FOR_PAYMENT, "결제를 위한 주문 상태가 아닙니다.");
+        }
+        if (Instant.now().isAfter(order.getRegisteredAt().toInstant().plus(paymentTimeout))) {
+            throw new VitaQueueException(ErrorCode.PAYMENT_EXPIRED);
+        }
+    }
+
+    // 테스트에서 결과를 고정할 수 있도록 package-private으로 둔다
+    boolean simulateFailure() {
         return Math.random() < SIMULATED_FAILURE_RATE;
     }
 
