@@ -1,6 +1,7 @@
 package com.example.productservice.service;
 
 import com.example.productservice.cache.StockCacheClient;
+import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.dto.request.StockRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
@@ -13,8 +14,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 @Service
 @Slf4j
@@ -31,6 +33,7 @@ public class StockService {
     private static final long KEY_NOT_FOUND = -2L;
 
     private final RedisScript<Long> stockDecreaseScript;
+    private final RedisScript<Long> stockDecreaseAllScript;
     private final RedisScript<Long> stockIncreaseScript;
 
     public StockService(ProductRepository productRepository,
@@ -38,8 +41,10 @@ public class StockService {
                         RedisService redisService,
                         StockCacheClient stockCacheClient,
                         RedisScript<Long> stockDecreaseScript,
+                        RedisScript<Long> stockDecreaseAllScript,
                         RedisScript<Long> stockIncreaseScript) {
         this.stockDecreaseScript = stockDecreaseScript;
+        this.stockDecreaseAllScript = stockDecreaseAllScript;
         this.stockIncreaseScript = stockIncreaseScript;
         this.productRepository = productRepository;
         this.productStockRepository = productStockRepository;
@@ -82,11 +87,35 @@ public class StockService {
      * 키가 없으면(Redis 데이터 유실, 적재 실패 등) DB 값으로 SET NX 적재 후 한 번만 다시 시도한다.
      */
     public void decreaseStock(Long productId, Integer quantity) {
+        validateDecreaseQuantity(quantity);
+        checkDecreaseResult(runStockScript(stockDecreaseScript, Map.of(productId, quantity)));
+    }
+
+    /**
+     * 한 주문에 담긴 여러 상품의 재고를 전부 차감하거나, 하나라도 부족하면 전부 그대로 둔다.
+     *
+     * 상품마다 따로 차감하면 뒤 상품이 품절일 때 앞 상품의 차감만 남는다.
+     * 주문 DB의 롤백은 Redis까지 되돌리지 못하므로, 일부만 차감된 상태가 아예 생기지 않게 한다.
+     */
+    public void decreaseStocks(List<StockDecreaseRequest> requests) {
+        // 같은 상품이 두 번 담기면 수량을 합친다. 따로 비교하면 각각은 재고 이하라 통과하고 합계는 재고를 넘을 수 있다
+        Map<Long, Integer> quantities = new TreeMap<>();
+        for (StockDecreaseRequest request : requests) {
+            validateDecreaseQuantity(request.quantity());   // 합치기 전에 검사해야 음수가 다른 수량에 묻히지 않는다
+            quantities.merge(request.productId(), request.quantity(), Math::addExact);
+        }
+        if (quantities.isEmpty()) return;
+        checkDecreaseResult(runStockScript(stockDecreaseAllScript, quantities));
+    }
+
+    private void validateDecreaseQuantity(Integer quantity) {
         if (quantity == null || quantity <= 0) {
             // 음수를 허용하면 DECRBY가 오히려 재고를 늘린다
             throw new VitaQueueException(ErrorCode.STOCK_DECREASE_NEGATIVE, "재고 차감 수량은 1 이상이어야 합니다.");
         }
-        long result = runStockScript(stockDecreaseScript, productId, quantity);
+    }
+
+    private void checkDecreaseResult(long result) {
         if (result == KEY_NOT_FOUND) {
             throw new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND, "현재 재고 정보가 없습니다.");
         }
@@ -100,19 +129,20 @@ public class StockService {
         if (quantity == null || quantity <= 0) {
             throw new VitaQueueException(ErrorCode.STOCK_INCREASE_NEGATIVE, "재고 복구 수량은 1 이상이어야 합니다.");
         }
-        long result = runStockScript(stockIncreaseScript, productId, quantity);
+        long result = runStockScript(stockIncreaseScript, Map.of(productId, quantity));
         if (result == KEY_NOT_FOUND) {
             throw new VitaQueueException(ErrorCode.PRODUCT_STOCK_NOT_FOUND, "현재 재고 정보가 없습니다.");
         }
     }
 
-    private long runStockScript(RedisScript<Long> script, Long productId, Integer quantity) {
-        List<String> keys = Collections.singletonList(STOCK_DATA_PREFIX + productId);
-        Long result = redisService.executeScript(script, keys, quantity.toString());
+    private long runStockScript(RedisScript<Long> script, Map<Long, Integer> quantities) {
+        List<String> keys = quantities.keySet().stream().map(id -> STOCK_DATA_PREFIX + id).toList();
+        String[] args = quantities.values().stream().map(String::valueOf).toArray(String[]::new);
+        Long result = redisService.executeScript(script, keys, args);
         if (result != null && result == KEY_NOT_FOUND) {
             // 키가 없을 때만 DB 값으로 채우고(SET NX) 재시도. DB에 재고가 없으면 여기서 PRODUCT_STOCK_NOT_FOUND
-            getProductStockByProductId(productId);
-            result = redisService.executeScript(script, keys, quantity.toString());
+            quantities.keySet().forEach(this::getProductStockByProductId);
+            result = redisService.executeScript(script, keys, args);
         }
         return result == null ? KEY_NOT_FOUND : result;
     }

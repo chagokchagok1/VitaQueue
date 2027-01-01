@@ -2,6 +2,7 @@ package com.example.productservice.service;
 
 import com.example.productservice.cache.StockCacheClient;
 import com.example.productservice.config.StockScriptConfig;
+import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.exception.ErrorCode;
 import com.example.productservice.exception.VitaQueueException;
 import com.example.productservice.jpa.ProductRepository;
@@ -25,6 +26,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -170,5 +172,99 @@ class StockConcurrencyTest {
 
         assertThat(written).isFalse();
         assertThat(redisTemplate.opsForValue().get("product-Stock:5")).isEqualTo("7");
+    }
+
+    @Test
+    @DisplayName("여러 상품 중 하나라도 부족하면 아무 상품도 차감하지 않는다 (상품 순서와 무관)")
+    void decreaseAll_oneNotEnough_changesNothing() {
+        stockCacheClient.initStockIfAbsent(10L, 10);
+        stockCacheClient.initStockIfAbsent(11L, 0);
+
+        assertRejected(ErrorCode.STOCK_NOT_ENOUGH, item(10L, 1), item(11L, 1));
+        assertRejected(ErrorCode.STOCK_NOT_ENOUGH, item(11L, 1), item(10L, 1));
+
+        assertThat(stockOf(10L)).isEqualTo("10");
+        assertThat(stockOf(11L)).isEqualTo("0");
+    }
+
+    @Test
+    @DisplayName("A 100개, B 50개에 A+B 주문 200건이 동시에 들어오면 50건만 성공하고 A는 50개가 남는다")
+    void decreaseAll_concurrent_noPartialDecrease() throws Exception {
+        stockCacheClient.initStockIfAbsent(10L, 100);
+        stockCacheClient.initStockIfAbsent(11L, 50);
+
+        ExecutorService pool = Executors.newFixedThreadPool(64);
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger notEnough = new AtomicInteger();
+        CompletableFuture<?>[] futures = new CompletableFuture[200];
+        for (int i = 0; i < futures.length; i++) {
+            futures[i] = CompletableFuture.runAsync(() -> {
+                try {
+                    ready.await();
+                    stockService.decreaseStocks(List.of(item(10L, 1), item(11L, 1)));
+                    success.incrementAndGet();
+                } catch (VitaQueueException e) {
+                    if (e.getErrorCode() == ErrorCode.STOCK_NOT_ENOUGH) notEnough.incrementAndGet();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }, pool);
+        }
+        ready.countDown();
+        CompletableFuture.allOf(futures).get(60, TimeUnit.SECONDS);
+        pool.shutdown();
+
+        assertThat(success.get()).isEqualTo(50);
+        assertThat(notEnough.get()).isEqualTo(150);
+        assertThat(stockOf(10L)).isEqualTo("50");
+        assertThat(stockOf(11L)).isEqualTo("0");
+    }
+
+    @Test
+    @DisplayName("같은 상품이 두 번 담기면 수량을 합쳐서 판정한다")
+    void decreaseAll_sameProductTwice_isSummed() {
+        stockCacheClient.initStockIfAbsent(10L, 1);
+
+        assertRejected(ErrorCode.STOCK_NOT_ENOUGH, item(10L, 1), item(10L, 1));
+
+        assertThat(stockOf(10L)).isEqualTo("1");
+    }
+
+    @Test
+    @DisplayName("일부 상품만 Redis에 키가 없으면 DB 값으로 채운 뒤 전부 차감한다")
+    void decreaseAll_loadsMissingKeyFromDb() {
+        stockCacheClient.initStockIfAbsent(10L, 10);
+        when(productStockRepository.findByProductId(11L))
+                .thenReturn(Optional.of(new ProductStockEntity().of(11L, 5)));
+
+        stockService.decreaseStocks(List.of(item(10L, 2), item(11L, 2)));
+
+        assertThat(stockOf(10L)).isEqualTo("8");
+        assertThat(stockOf(11L)).isEqualTo("3");
+    }
+
+    @Test
+    @DisplayName("0 이하 수량이 하나라도 섞이면 아무 상품도 차감하지 않는다 (합계가 양수여도)")
+    void decreaseAll_rejectsNonPositiveQuantity() {
+        stockCacheClient.initStockIfAbsent(10L, 10);
+
+        assertRejected(ErrorCode.STOCK_DECREASE_NEGATIVE, item(10L, 5), item(10L, -4));
+
+        assertThat(stockOf(10L)).isEqualTo("10");
+    }
+
+    private void assertRejected(ErrorCode expected, StockDecreaseRequest... items) {
+        assertThatThrownBy(() -> stockService.decreaseStocks(List.of(items)))
+                .isInstanceOfSatisfying(VitaQueueException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(expected));
+    }
+
+    private static StockDecreaseRequest item(Long productId, Integer quantity) {
+        return new StockDecreaseRequest(productId, quantity);
+    }
+
+    private String stockOf(Long productId) {
+        return redisTemplate.opsForValue().get("product-Stock:" + productId);
     }
 }

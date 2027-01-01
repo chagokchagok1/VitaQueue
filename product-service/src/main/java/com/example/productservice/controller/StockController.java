@@ -1,10 +1,13 @@
 package com.example.productservice.controller;
 
+import com.example.productservice.dto.request.StockDecreaseRequest;
 import com.example.productservice.dto.request.StockRequest;
 import com.example.productservice.dto.response.ApiResponse;
 import com.example.productservice.service.StockService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 재고 API.
@@ -32,6 +35,13 @@ public class StockController {
     @PostMapping("/internal/products/stock")
     public void saveProductStock(@RequestBody StockRequest stockRequest) {
         stockService.saveProductStock(stockRequest);
+    }
+
+    /** 한 주문의 상품 전체를 한 번에 차감한다. 하나라도 부족하면 아무것도 차감하지 않는다. */
+    @PostMapping("/internal/products/decrease-stock")
+    public ApiResponse<String> decreaseStocks(@RequestBody List<StockDecreaseRequest> requests) {
+        stockService.decreaseStocks(requests);
+        return ApiResponse.success("재고가 감소되었습니다.");
     }
 
     @PostMapping("/internal/products/{productId}/decrease-stock")
