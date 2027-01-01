@@ -6,14 +6,19 @@ import com.example.orderservice.dto.request.StockDecreaseRequest;
 import com.example.orderservice.dto.response.ProductResponse;
 import com.example.orderservice.exception.ErrorCode;
 import com.example.orderservice.exception.VitaQueueException;
+import com.example.orderservice.jpa.OrderEntity;
 import com.example.orderservice.jpa.OrderProductRepository;
 import com.example.orderservice.jpa.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,15 +28,21 @@ import static org.mockito.Mockito.*;
 
 class OrderCreateServiceTest {
 
+    private static final Instant ORDERED_AT = Instant.parse("2027-01-01T10:00:00Z");
+
     OrderRepository orderRepository = mock(OrderRepository.class);
     OrderProductRepository orderProductRepository = mock(OrderProductRepository.class);
     ProductServiceAdapter productServiceAdapter = mock(ProductServiceAdapter.class);
     OrderCreateService orderCreateService =
-            new OrderCreateService(orderRepository, orderProductRepository, productServiceAdapter);
+            new OrderCreateService(orderRepository, orderProductRepository, productServiceAdapter, Duration.ofMinutes(5));
 
     @BeforeEach
     void setUp() {
-        when(orderRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(orderRepository.save(any())).thenAnswer(invocation -> {
+            OrderEntity order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "registeredAt", Timestamp.from(ORDERED_AT));   // @PrePersist 대신
+            return order;
+        });
     }
 
     @Test
@@ -48,6 +59,15 @@ class OrderCreateServiceTest {
         inOrder.verify(productServiceAdapter).decreaseStocks(
                 List.of(new StockDecreaseRequest(1L, 1), new StockDecreaseRequest(2L, 3)));
         inOrder.verifyNoMoreInteractions();
+    }
+
+    @Test
+    @DisplayName("주문 응답으로 결제 기한을 알려 준다")
+    void returnsPaymentDeadline() {
+        givenStock(1L, 10);
+
+        assertThat(orderCreateService.saveOrder(List.of(item(1L, 1)), 7L).paymentDeadline())
+                .isEqualTo(ORDERED_AT.plus(Duration.ofMinutes(5)));
     }
 
     @Test

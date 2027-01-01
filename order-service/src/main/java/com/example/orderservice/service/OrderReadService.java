@@ -10,8 +10,10 @@ import com.example.orderservice.jpa.OrderProductEntity;
 import com.example.orderservice.jpa.OrderProductRepository;
 import com.example.orderservice.jpa.OrderRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,13 +24,16 @@ public class OrderReadService {
     private final OrderRepository orderRepository;
     private final OrderProductRepository orderProductRepository;
     private final ProductServiceAdapter productServiceAdapter;
+    private final Duration paymentTimeout;
 
     public OrderReadService(OrderRepository orderRepository,
                             OrderProductRepository orderProductRepository,
-                            ProductServiceAdapter productServiceAdapter) {
+                            ProductServiceAdapter productServiceAdapter,
+                            @Value("${order.payment-timeout}") Duration paymentTimeout) {
         this.orderRepository = orderRepository;
         this.orderProductRepository = orderProductRepository;
         this.productServiceAdapter = productServiceAdapter;
+        this.paymentTimeout = paymentTimeout;
     }
 
     // 특정 주문 상세 조회
@@ -48,7 +53,7 @@ public class OrderReadService {
         for (OrderProductEntity orderProductEntity : orderProductEntities) {
             ProductResponse productResponse = getProductResponse(orderProductEntity);
             String safeName = (productResponse.getName() != null ? productResponse.getName() : "알 수 없는 상품");
-            orderProductResponseList.add(OrderProductResponse.fromEntity(orderProductEntity, safeName));
+            orderProductResponseList.add(OrderProductResponse.of(order, orderProductEntity, safeName, paymentTimeout));
         }
         return orderProductResponseList;
     }
@@ -70,10 +75,7 @@ public class OrderReadService {
             for (OrderProductEntity product : products) {
                 ProductResponse productResponse = getProductResponse(product);
                 String safeName = (productResponse.getName() != null ? productResponse.getName() : "알 수 없는 상품");
-                OrderProductResponse response = OrderProductResponse.fromEntity(
-                        product,
-                        safeName
-                );
+                OrderProductResponse response = OrderProductResponse.of(orderEntity, product, safeName, paymentTimeout);
                 orderProductResponseList.add(response); // 변환된 객체를 리스트에 추가
             }
         }

@@ -87,7 +87,7 @@ function purchase(data) {
   // 주문한 사람 중 PAY_RATIO만 결제로 넘어간다 (나머지는 이탈)
   if (exec.scenario.iterationInTest % 100 >= PAY_RATIO * 100) return;
 
-  const orderId = order.json('result');
+  const orderId = order.json('result.orderId');
   const enter = http.post(`${BASE_URL}/order-service/orders/${orderId}/enter`, null, { ...params, tags: { name: 'enter' } });
   if (enter.status !== 200) { payFailed.add(1); return; }
   entered.add(1);

@@ -7,11 +7,13 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 
 @Getter
 @Entity
-@Table(name = "orders")
+// 결제 기한이 지난 주문을 주기적으로 찾을 때 전체 주문을 훑지 않게 한다
+@Table(name = "orders", indexes = @Index(name = "idx_orders_status_registered_at", columnList = "status, registered_at"))
 @NoArgsConstructor
 public class OrderEntity {
 
@@ -66,6 +68,11 @@ public class OrderEntity {
 
     public void updateTotalPrice(BigDecimal totalPrice) {
         this.totalPrice = totalPrice;
+    }
+
+    /** 결제 기한. 사용자에게 안내하는 값과 결제할 때 검사하는 값이 같도록 여기서만 계산한다 */
+    public Instant paymentDeadline(Duration paymentTimeout) {
+        return registeredAt.toInstant().plus(paymentTimeout);
     }
 
     public void updateStatus(OrderStatus status) {

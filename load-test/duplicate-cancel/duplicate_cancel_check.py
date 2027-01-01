@@ -23,7 +23,7 @@ def new_order(*product_ids):
     status, res = call("POST", "/order-service/orders", [
         {"productId": p, "quantity": 1, "address": "서울시 테스트구 테스트로 1길 1", "phone": "010-1234-5678"}
         for p in product_ids])
-    return res["result"] if status == 200 else None
+    return res["result"]["orderId"] if status == 200 else None
 
 
 def pay(order_id):

@@ -51,7 +51,7 @@ public class OrderReturnService {
         }
 
         // 배송 완료일 때만 반품으로 바꾼다 (동시에 요청해도 한 건만 통과)
-        int changed = orderRepository.changeStatus(orderId, OrderStatus.DELIVERED, OrderStatus.RETURN_REQUESTED, Timestamp.from(Instant.now()));
+        int changed = orderRepository.changeStatus(orderId, List.of(OrderStatus.DELIVERED), OrderStatus.RETURN_REQUESTED, Timestamp.from(Instant.now()));
         if (changed == 0) {
             throw new VitaQueueException(ErrorCode.INVALID_ORDER_STATE, "배송 완료 상태인 주문만 반품할 수 있습니다.");
         }

@@ -106,6 +106,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${ORDER_MYSQL_PASSWORD}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       EUREKA_INSTANCE_HOSTNAME: order-service  # 111111111111111
+      ORDER_PAYMENT_TIMEOUT: ${ORDER_PAYMENT_TIMEOUT:-5m}  # 결제 기한
       ERRORFUL_ENABLED: ${ERRORFUL_ENABLED:-false}  # 장애 연출 실험 시 ERRORFUL_ENABLED=true docker compose up
     restart: on-failure
     networks:
