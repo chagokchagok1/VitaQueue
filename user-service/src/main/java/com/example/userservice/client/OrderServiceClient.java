@@ -12,7 +12,7 @@ import java.util.List;
 @FeignClient(name="order-service")
 public interface OrderServiceClient {
 
-    @GetMapping("/order")
+    @GetMapping("/internal/orders")
     ApiResponse<List<OrderProductResponse>> getOrderByUser(@RequestParam Long userId);
 
 }

@@ -27,7 +27,11 @@ public class OrderReadController {
         return ApiResponse.success(orderReadService.getOrder(orderId, Long.valueOf(userId)));
     }
 
-    @GetMapping("/order")
+    /**
+     * 회원 정보 조회(user-service)에서 쓰는 내부 API. userId를 그대로 믿으므로 외부에 열면 다른 사용자의 주문이 보인다.
+     * API Gateway는 /internal 경로를 외부로 라우팅하지 않는다.
+     */
+    @GetMapping("/internal/orders")
     public ApiResponse<List<OrderProductResponse>> getOrderByUser(@RequestParam String userId) {
         List<OrderProductResponse> orderList = orderReadService.getOrdersByUserId(Long.valueOf(userId));
         return ApiResponse.success(orderList);
