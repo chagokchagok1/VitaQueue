@@ -18,6 +18,7 @@ class InternalPathBlockFilterTest {
             "/product-service/%2569nternal/products/1/decrease-stock", // 이중 인코딩
             "/product-service/internal;x=1/products/1/decrease-stock", // 경로 파라미터
             "/product-service/INTERNAL/products/1/decrease-stock",
+            "/order-service/internal/orders",                         // 다른 사용자의 주문 조회
             "/order-service/actuator/env",
             "/product-service//actuator/prometheus",
     })
